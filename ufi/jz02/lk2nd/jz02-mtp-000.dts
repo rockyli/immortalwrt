@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include <skeleton64.dtsi>
+#include <lk2nd.dtsi>
+
+/ {
+	qcom,msm-id = <QCOM_ID_MSM8916 0>;
+	qcom,board-id = <QCOM_BOARD_ID_MTP 0x0>;
+};
+
+&lk2nd {
+	model = "JZ02_V10 MTP-000";
+	compatible = "thwc,jz02v10";
+	lk2nd,dtb-files = "msm8916-thwc-jz02v10";
+};
