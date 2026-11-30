@@ -1,0 +1,30 @@
+name: JZ02_V10 · 25.12.2 p22 boot diagnostic
+on:
+  push:
+    branches: [ufi-v25.12.2-jz02-p22]
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    name: JZ02_V10 · Linux 6.12.103 ARM64 + RAM diagnostic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux cross-build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential cpio device-tree-compiler flex \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross libelf-dev libssl-dev xz-utils
+      - name: Build and verify the p22 image
+        run: bash ufi/jz02/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JZ02_V10-25.12.2-p22-diagnostic-${{ github.sha }}
+          path: ${{ runner.temp }}/jz02-output/
+          if-no-files-found: error

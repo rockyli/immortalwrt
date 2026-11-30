@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "msm8916-thwc-jz02v10.dts"
+
+/* This diagnostic only needs UART and a peripheral-mode USB controller. */
+&sdhc_1 { status = "disabled"; };
+&mpss { status = "disabled"; };
+&wcnss { status = "disabled"; };
+&venus { status = "disabled"; };
+&bam_dmux { status = "disabled"; };
+&usb { dr_mode = "peripheral"; };
