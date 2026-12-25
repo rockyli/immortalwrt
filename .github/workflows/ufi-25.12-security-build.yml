@@ -2,8 +2,6 @@ name: UFI firmware · 25.12 security candidate
 on:
   push:
     branches: [ufi-25.12-security]
-    paths-ignore:
-      - .github/workflows/ufi-apk.yml
   workflow_dispatch:
     inputs:
       board:
@@ -37,6 +35,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify ImmortalWrt security baseline and feed lock
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 8ad73ba681cad9344e94cd4ca2093d681fe28471 HEAD
+          grep -Fx 'LINUX_VERSION-6.12 = .122' target/linux/generic/kernel-6.12
+          cmp feeds.conf.default ufi/feeds.conf
+          grep -Fx 'src-git openstick https://github.com/lkiuyu/openstick-feeds.git^7476bcac6d9fa8ae1b69fe471799a30e56bbf584' ufi/feeds.conf
       - name: Prepare build host
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
