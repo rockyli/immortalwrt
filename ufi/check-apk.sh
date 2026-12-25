@@ -50,6 +50,7 @@ manifest_version() {
     ' "${manifests[0]}"
 }
 kernel=$(manifest_version kernel)
+[[ $kernel == 6.12.122~* ]] || { echo "$board: unexpected kernel $kernel" >&2; exit 1; }
 modules=(kmod-tun kmod-inet-diag kmod-nft-tproxy kmod-netlink-diag)
 db="$root/lib/apk/db/installed"
 check_installed() {
@@ -104,6 +105,31 @@ guest_apk() { guest "${apk#"$root"}" "$@"; }
 mapfile -t runtime_libs < <(awk '$1 ~ /^libucode[0-9]+$/ {print $1}' "${manifests[0]}")
 [[ ${#runtime_libs[@]} == 1 ]]
 runtime=(ucode "${runtime_libs[0]}" ucode-mod-lua luci-base luci-lua-runtime luci-compat)
+
+# Check the security baseline against both the manifest and the installed DB.
+# The online feed may still have older builds of these packages.
+check_security() {
+    local pkg version
+    local -A expected=(
+        [uhttpd]=2026.11.05~93b05e0b-r3
+        [dnsmasq-full]=2.93-r6
+        [procd]=2026.03.13~58eb263d-r2
+        [dropbear]=2026.95-r2
+        [odhcpd-ipv6only]=2026.12.14~f2d9ebda-r1
+        [wpad-basic-wolfssl]=2025.08.26~ca266cc2-r11
+        [libustream-openssl20201210]=2026.03.01~99f1c0db-r2
+    )
+    for pkg in "${!expected[@]}"; do
+        version=$(manifest_version "$pkg")
+        [[ $version == "${expected[$pkg]}" ]] || {
+            echo "$board: expected $pkg ${expected[$pkg]}, found $version" >&2
+            return 1
+        }
+        check_installed "$pkg" "$version" ""
+        echo "$board: verified $pkg $version"
+    done
+}
+
 check_luci() {
     local pkg version
     [[ $(awk '/^P:libucode[0-9]+$/ {print substr($0,3)}' "$db") == "${runtime_libs[0]}" ]]
@@ -127,6 +153,7 @@ done
 core=$(sudo find "$root" -xdev \( -type f -o -type l \) \( -name clash_meta -o -name mihomo \) -print -quit)
 [[ -z "$core" ]] || { echo "$board: factory image contains ${core#"$root"}" >&2; exit 1; }
 
+check_security
 check_luci
 [[ -s "$root/lib/libustream-ssl.so" && -x "$root/usr/bin/openssl" ]]
 for file in /etc/uhttpd.key /etc/uhttpd.crt; do
@@ -156,6 +183,7 @@ guest_apk add --simulate "${transaction[@]}"
 sudo "$PWD/staging_dir/host/bin/apk" --root "$root" --arch aarch64_generic add \
     --no-scripts --no-commit-hooks --allow-untrusted "$work/$apk_name" \
     "kernel=$kernel" "${modules[@]}" "${deps[@]}"
+check_security
 check_luci
 [[ -s "$root/usr/lib/lua/luci/controller/openclash.lua" ]]
 [[ -s "$root/usr/share/rpcd/acl.d/luci-app-openclash.json" ]]
