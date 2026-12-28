@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Find the latest available 25.12.2 UFI001C ext4 artifact
+      - name: Find the latest available 25.12-SNAPSHOT UFI001C ext4 artifact
         id: firmware
         env:
           GH_TOKEN: ${{ github.token }}
@@ -23,8 +23,8 @@ jobs:
               .[].artifacts[]
               | select(.expired == false and .workflow_run.head_branch == "ufi-v25.12.2")
               | select(.workflow_run.head_repository_id == .workflow_run.repository_id)
-              | select(.name == ("ufi-25.12.2-UFI001C_MB_V01-" + .workflow_run.head_sha))
-            ] | max_by([.created_at, .id]) // error("No unexpired UFI001C 25.12.2 ext4 artifact found")')
+              | select(.name == ("ufi-25.12-SNAPSHOT-UFI001C_MB_V01-" + .workflow_run.head_sha))
+            ] | max_by([.created_at, .id]) // error("No unexpired UFI001C 25.12-SNAPSHOT ext4 artifact found")')
           jq -r '"name=\(.name)\nrun=\(.workflow_run.id)"' <<< "$artifact" >> "$GITHUB_OUTPUT"
           jq '{name,digest,workflow_run}' <<< "$artifact"
       - uses: actions/download-artifact@v4

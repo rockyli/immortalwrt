@@ -1,6 +1,6 @@
 # 高通 410 上网棒构建
 
-安全更新候选 `ufi-25.12-security` 从 `ufi-v25.12.2` 的 `e341cff8c81` 合入 [ImmortalWrt openwrt-25.12](https://github.com/immortalwrt/immortalwrt/commit/8ad73ba681cad9344e94cd4ca2093d681fe28471)，发行标识为 25.12-SNAPSHOT，内核为 6.12.122。两份 feeds 配置锁定官方 25.12 维护分支的具体提交，OpenStick 保留原提交。下方实机结果来自之前的正式版基线，安全候选需单独验收。
+稳定维护分支 `ufi-v25.12.2` 已通过 `ufi-25.12-security` 合入 [ImmortalWrt openwrt-25.12](https://github.com/immortalwrt/immortalwrt/commit/8ad73ba681cad9344e94cd4ca2093d681fe28471)，发行标识为 25.12-SNAPSHOT，内核为 6.12.122。两份 feeds 配置锁定官方 25.12 维护分支的具体提交，OpenStick 保留原提交。[安全基线 `e3ed7061e8`](https://github.com/rockyli/immortalwrt/actions/runs/51862923383) 的两板四项 CI 已通过，UFI003C_MB_V02 的 SquashFS 已实测启动、蜂窝联网、软件源、Lua 和本机 HTTPS。UFI001C_MB_V01 的对应实机结果需另行记录。
 
 官方上游为 immortalwrt/immortalwrt。设备分支 ufi-msm8916 从 x7780 锁定的社区提交 `7fe583d96eabe34efdc2f764a6f413a56e687eca` 起步。该提交的第二父提交 `a0863614715f843cea107748399b46f4e46df4b1` 用于对照官方源码。初版保留社区提交的完整历史和适配，便于复查改动；它包含其他 MSM8916 板型。
 
@@ -22,7 +22,7 @@ git diff --stat a0863614715f843cea107748399b46f4e46df4b1 7fe583d96eabe34efdc2f76
 
 ## 构建与更新
 
-向 `ufi-25.12-security` 推送会启动独立的 `UFI firmware · 25.12 security candidate` 工作流，分别构建两块 PCB 的 ext4 和 SquashFS。制品按板型、格式和提交独立归档，包内附 `source.sha`、`SHA256SUMS`、manifest、配置、锁定的 feeds 和验包报告。CI 在镜像副本安装 PSG 依赖前后检查安全组件的版本和已装包数据库。具体维护提交以制品的 `source.sha` 为准。
+向 `ufi-v25.12.2` 推送固件改动会启动 `UFI firmware · 25.12` 工作流，分别构建两块 PCB 的 ext4 和 SquashFS。制品按板型、格式和提交独立归档，包内附 `source.sha`、`SHA256SUMS`、manifest、配置、锁定的 feeds 和验包报告。CI 在镜像副本安装 PSG 依赖前后检查安全组件的版本和已装包数据库。具体维护提交以制品的 `source.sha` 为准。
 
 `master` 跟踪 ImmortalWrt 官方 `master`，本系列的固件改动在 `ufi-v25.12.2` 上维护。采用下一条大版本时，从选定的官方正式标签建立候选分支，移植板级改动并按标签更新 feeds。构建、启动、USB 管理、Wi-Fi、蜂窝注册和数据通信逐项记录。单臂旁路脚本作为系统启动后的配置阶段独立验收。
 

@@ -1,7 +1,9 @@
-name: UFI firmware · 25.12 security candidate
+name: UFI firmware · 25.12
 on:
   push:
-    branches: [ufi-25.12-security]
+    branches: [ufi-v25.12.2]
+    paths-ignore:
+      - .github/workflows/ufi-apk.yml
   workflow_dispatch:
     inputs:
       board:
@@ -18,8 +20,8 @@ permissions:
   contents: read
 jobs:
   firmware:
-    name: 25.12 security · ${{ matrix.board }} (${{ matrix.filesystem }})
-    if: github.ref == 'refs/heads/ufi-25.12-security'
+    name: 25.12-SNAPSHOT · ${{ matrix.board }} (${{ matrix.filesystem }})
+    if: github.ref == 'refs/heads/ufi-v25.12.2'
     strategy:
       fail-fast: false
       matrix:
@@ -157,7 +159,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ufi-25.12-security-diagnostics-${{ matrix.board }}-${{ matrix.filesystem }}-${{ github.run_id }}
+          name: ufi-25.12-SNAPSHOT-diagnostics-${{ matrix.board }}-${{ matrix.filesystem }}-${{ github.run_id }}
           path: |
             bin/targets/msm89xx/msm8916/*.img*
             bin/targets/msm89xx/msm8916/*sysupgrade.tar*
@@ -166,6 +168,6 @@ jobs:
             artifacts/*/apk-compatibility.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ufi-25.12-security-${{ env.BOARD }}${{ matrix.filesystem == 'squashfs' && '-squashfs-fastboot' || '' }}-${{ github.sha }}
+          name: ufi-25.12-SNAPSHOT-${{ env.BOARD }}${{ matrix.filesystem == 'squashfs' && '-squashfs-fastboot' || '' }}-${{ github.sha }}
           path: artifacts/
           include-hidden-files: true
