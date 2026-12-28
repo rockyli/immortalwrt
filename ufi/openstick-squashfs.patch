@@ -10,3 +10,20 @@ diff --git a/utils/openstick-tweaks/Makefile b/utils/openstick-tweaks/Makefile
  endef
  
  define Build/Configure
+diff --git a/utils/openstick-tweaks/files/openstick_tweak b/utils/openstick-tweaks/files/openstick_tweak
+--- a/utils/openstick-tweaks/files/openstick_tweak
++++ b/utils/openstick-tweaks/files/openstick_tweak
+@@ -5,6 +5,13 @@
+ # This file is licensed under the terms of the GNU General Public
+ # License version 2. This program is licensed "as is" without any
+ # warranty of any kind, whether express or implied.
++
++# preinit restores these archives before uci-defaults, and done removes them.
++# Leave restored network, modem, firewall and DNS settings alone. A successful
++# return lets boot remove this one-shot script without deleting dependencies.
++if [ -f /sysupgrade.tgz ] || [ -f /tmp/sysupgrade.tar ]; then
++	exit 0
++fi
+ 
+ # bind usb0 to br-lan 
+ uci del_list network.@device[0].ports='usb0'

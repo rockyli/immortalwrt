@@ -32,6 +32,10 @@ define Build/ufi-upgrade
 	bash $(TOPDIR)/ufi/pack-upgrade.sh "$@" "$(IMAGE_ROOTFS)" "$@"
 endef
 
+define Build/ufi-squashfs-upgrade
+	bash $(TOPDIR)/ufi/pack-squashfs-upgrade.sh "$@" "$(IMAGE_ROOTFS)" "$@" "$(DEVICE_NAME)"
+endef
+
 ### Devices ###
 define Device/Default
 	PROFILES := Default

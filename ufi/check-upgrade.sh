@@ -3,6 +3,7 @@
 set -euo pipefail
 image=$1
 RAMFS_COPY_BIN= RAMFS_COPY_DATA=
+. target/linux/msm89xx/ufi/platform-common.sh
 . target/linux/msm89xx/ufi/platform.sh
 pcb=$2
 layouts=target/linux/msm89xx/ufi

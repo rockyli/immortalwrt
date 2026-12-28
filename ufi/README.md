@@ -43,9 +43,26 @@ git diff --stat a0863614715f843cea107748399b46f4e46df4b1 7fe583d96eabe34efdc2f76
 
 使用 ImmortalWrt 25.12-SNAPSHOT 的 aarch64_generic 通用软件源，并按构建产物中的 apk-compatibility.txt 核对签名及示例依赖求解。官方没有该 MSM8916 target 的内核包仓库。更新里程碑时逐项核对用户态库 ABI。带 kmod 依赖的包需配套同次 CI 的模块；当前制品不发布完整私有 APK 仓库。
 
+## SquashFS 远程升级候选
+
+`ufi-25.12-sysupgrade` 基于拨号方案 F，为 `ufi-v25.12.2` 开发同板升级。首次迁移按下节在手边完成，备好同板 Fastboot 恢复镜像和本机备份。先分别在两块板上验证保留设置升级、重启和管理通道，再考虑异地升级。单槽设备在写入中掉电可能需要现场恢复。
+
+| 所在系统 | 可用的更新方式 |
+| --- | --- |
+| 旧 SquashFS、ext4 或其他布局 | 旧 SquashFS 及同布局 ext4 迁移到新版 SquashFS 用同板 Fastboot 镜像。布局不同则停止，先确认恢复路径。 |
+| 已内置 `UFI-SQUASHFS-v1` 处理器 | LuCI 或 SSH 上传同一 PCB 的 `*-squashfs-sysupgrade.tar`。不能上传制品 ZIP、单个 IMG 或 ext4 包。 |
+
+1. 从可信构建下载对应 PCB 的制品，核对 `source.sha` 和 `SHA256SUMS`。在设备上确认 `grep -F UFI-SQUASHFS-v1 /rom/lib/upgrade/platform.sh` 有结果。用 `sysupgrade -l` 检查网络、管理员密码文件、Dropbear、HTTPS 等备份范围。运行 `sysupgrade -b /tmp/ufi-backup.tar.gz`，把备份安全拷到设备外。备份含密钥和密码摘要，不要上传到公开位置。
+2. 通过独立的 LAN 管理机或上游 VPN 确认能访问设备。保留设置会重建 F2FS，只恢复配置归档中的文件。后装的 Tailscale、OpenClash 和 Mihomo 需要重新部署。若只能依靠棒端 Tailscale 连入，请先安排其他通道。保持 WAN 管理端口关闭。
+3. LuCI 进入「系统 → 备份/升级」，上传正确的 tar，核对摘要，保留设置。SSH 方式先传到 `/tmp/ufi.tar`，运行 `sha256sum /tmp/ufi.tar` 与制品核对，再运行 `sysupgrade -T /tmp/ufi.tar`。校验返回 0 且已做好恢复准备时，执行 `sysupgrade /tmp/ufi.tar`。不使用强制选项。清空配置的 `-n` 只在现场独立测试。
+4. 升级会中断 SSH 和网络。保持供电。重连后检查板型、固件版本、挂载、旧密码或公钥、管理地址、证书指纹、Wi-Fi、拨号和 DNS。首次现场测试可在备份范围内外分别创建无敏感内容的标记，用 `sysupgrade -l` 确认范围。只有在范围内的标记应该保留。再普通重启一次，检查相同项目。不同版本之间应确认新版本号生效。
+5. 检查器要求上传后可用内存至少 48 MiB、无 swap、除可写层外无其他绑定的 loop。配置归档使用标准 gzip，压缩后不超过 16 MiB、解压后不超过 32 MiB，保留设置时应包含 `etc/config/network` 和 `etc/shadow`。可先运行 `( . /lib/upgrade/platform.sh && ufi_sq_backup_ok /tmp/ufi-backup.tar.gz )` 检查归档，返回 0 表示通过。镜像预检本身不执行备份和写入。
+
+CI 比对升级包与 Fastboot 镜像，用临时文件模拟清空及保留设置两种写入，另测板型、分区、归档与偏移错误。升级时在 RAM 再次核对目标和包，确认旧挂载和 loop 已释放。先写 p14，在新 SquashFS 末尾按 64 KiB 对齐放入配置备份或重置标记，再写 p12。启动时由 fstools 建立 F2FS，preinit 恢复备份。CI 不能证明设备释放挂载、启动和恢复连接的实际结果。
+
 ## SquashFS 首刷和恢复出厂验收
 
-SquashFS 通过 Fastboot 更新。只读系统和 F2FS 可写层共用该板现有的 p14/rootfs。刷写会覆盖当前系统、设置和本地凭据。保留本板已实测的 ext4 配对镜像和必要的个人配置，用于回退。
+旧版 SquashFS（包括 `e3ed7061e8` 和 `331c4d7dc1`）拒绝在线升级。首次迁移到支持升级的版本仍使用 Fastboot。只读系统和 F2FS 可写层共用该板现有的 p14/rootfs。刷写会覆盖当前系统、设置和本地凭据。保留本板已实测的 ext4 配对镜像和必要的个人配置，用于回退。
 
 1. 核对 PCB 丝印、运行系统的 `/usr/share/ufi/pcb`、p12/p14 布局以及制品内两份镜像的 SHA-256。只连接待刷设备。使用同一制品的 `-squashfs-system.img` 和 `-squashfs-boot.img`，在 Fastboot 中依次写入 `rootfs` 和 `boot`，两步成功后再重启。
 2. 首次启动核对 PCB、发行版 25.12-SNAPSHOT 和内核 6.12.122。运行 `awk '$2=="/rom" || $2=="/overlay" || $2=="/"' /proc/mounts`，应看到只读 SquashFS、可写 loop/F2FS 和合并后的 overlay 根。用 `df -h /overlay` 记录空间。

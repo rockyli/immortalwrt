@@ -1,5 +1,6 @@
 #!/bin/sh
-# Keep explicit listen addresses when upgrading with saved configuration.
+# Do not change restored listeners, including deliberately disabled HTTPS.
+[ ! -f /sysupgrade.tgz ] && [ ! -f /tmp/sysupgrade.tar ] || exit 0
 [ -n "$(uci -q get uhttpd.main.listen_https)" ] && exit 0
 uci batch <<'UCI'
 add_list uhttpd.main.listen_https='0.0.0.0:443'

@@ -27,6 +27,9 @@ define Device/ufi-images
       CMDLINE := "earlycon console=tty0 console=ttyMSM0,115200 root=/dev/mmcblk0p14 rootfstype=squashfs ro rootwait"
       IMAGE/boot.img/squashfs := append-kernel | aboot-img
       IMAGE/system.img/squashfs := append-rootfs | pad-to 64k | ufi-overlay-marker | sparse-img
+      IMAGES += sysupgrade.tar
+      IMAGE/sysupgrade.tar/squashfs := append-kernel | aboot-img | ufi-squashfs-upgrade | append-metadata
+      SUPPORTED_DEVICES += thwc,ufi001c
     endif
   endif
 endef

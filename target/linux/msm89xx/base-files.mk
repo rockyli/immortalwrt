@@ -8,7 +8,7 @@ ufi_pcb := $(if $(CONFIG_TARGET_msm89xx_msm8916_DEVICE_openstick-ufi003),UFI003C
 ufi_layout := $(if $(CONFIG_TARGET_msm89xx_msm8916_DEVICE_openstick-ufi003),layout-ufi003c-v1,layout-v1)
 ufi_upgrade := platform.sh
 ifeq ($(CONFIG_TARGET_ROOTFS_SQUASHFS):$(CONFIG_TARGET_ROOTFS_EXT4FS),y:)
-ufi_upgrade := platform-fastboot-only.sh
+ufi_upgrade := platform-squashfs.sh
 endif
 # Reinstall the board files when an incremental build switches image format.
 STAMP_CONFIGURED := $(STAMP_CONFIGURED)_$(ufi_pcb)_$(ufi_upgrade)
@@ -18,7 +18,8 @@ define Package/base-files/install-target
 	$(INSTALL_DATA) $(PLATFORM_DIR)/ufi/99-ufi-https $(1)/etc/uci-defaults/99-ufi-https
 	echo $(ufi_pcb) > $(1)/usr/share/ufi/pcb
 	$(INSTALL_DATA) $(PLATFORM_DIR)/ufi/$(ufi_layout) $(1)/usr/share/ufi/layout-v1
-	$(INSTALL_DATA) $(PLATFORM_DIR)/ufi/$(ufi_upgrade) $(1)/lib/upgrade/platform.sh
+	$(if $(filter platform-squashfs.sh,$(ufi_upgrade)),$(INSTALL_DATA) $(PLATFORM_DIR)/ufi/keep-management $(1)/lib/upgrade/keep.d/ufi-management)
+	cat $(PLATFORM_DIR)/ufi/platform-common.sh $(PLATFORM_DIR)/ufi/$(ufi_upgrade) > $(1)/lib/upgrade/platform.sh
 endef
 endif
 

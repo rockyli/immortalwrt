@@ -31,7 +31,9 @@ case "$filesystem" in
         done
         test ! -e "$root/etc/uci-defaults/00_rootfs_resizer"
         if grep -q '^rootfs-resizer ' "${manifests[0]}"; then exit 1; fi
-        cmp "$root/lib/upgrade/platform.sh" target/linux/msm89xx/ufi/platform-fastboot-only.sh
+        cmp "$root/etc/uci-defaults/openstick_tweak" feeds/openstick/utils/openstick-tweaks/files/openstick_tweak
+        cmp "$root/lib/upgrade/keep.d/ufi-management" target/linux/msm89xx/ufi/keep-management
+        cat target/linux/msm89xx/ufi/platform-{common,squashfs}.sh | cmp - "$root/lib/upgrade/platform.sh"
         ;;
     *) echo "Unsupported filesystem: $filesystem" >&2; exit 1 ;;
 esac
@@ -106,6 +108,25 @@ apk=$(sudo find "$root" -type f -name apk -print -quit)
 test -n "$apk"
 guest() { sudo chroot "$root" /tmp/qemu-aarch64-static "$@"; }
 guest_apk() { guest "${apk#"$root"}" "$@"; }
+
+if [[ "$filesystem" == squashfs ]]; then
+    # Exercise this image's own tools, without passing a block device to the guest.
+    packages=("$dest"/*-openstick-"$profile"-squashfs-sysupgrade.tar)
+    [[ ${#packages[@]} == 1 ]]
+    sudo cp "${packages[0]}" "$root/tmp/upgrade.tar"
+    guest /bin/busybox ash -n /lib/upgrade/platform.sh
+    guest /usr/bin/fwtool -q -i /tmp/upgrade.meta /tmp/upgrade.tar
+    [[ $(guest /bin/busybox tar -tf /tmp/upgrade.tar) == $'CONTROL\nboot.img\nroot.squashfs' ]]
+    [[ $(guest /bin/busybox tar -tvf /tmp/upgrade.tar | grep -c '^-') == 3 ]]
+    guest /bin/busybox tar -xOf /tmp/upgrade.tar root.squashfs |
+        cmp -n "$(($(stat -c %s "$work/system.raw") - 4096))" - "$work/system.raw"
+    for tool in head sha256sum hexdump fwtool gzip tar dd; do
+        sudo find "$root/bin" "$root/sbin" "$root/usr/bin" "$root/usr/sbin" -name "$tool" -print |
+            grep -q "/$tool$"
+    done
+    sudo rm "$root/tmp/upgrade.tar" "$root/tmp/upgrade.meta"
+    echo "$board: target BusyBox and fwtool validated the SquashFS package"
+fi
 
 # Derive the ABI-suffixed package names from this image so the gate also
 # catches missing or multiple ABI generations when updating the pinned feeds.

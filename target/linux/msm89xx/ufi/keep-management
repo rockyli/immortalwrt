@@ -1,0 +1,11 @@
+# Remote management includes generated files which can be absent from APK.
+/etc/config/network
+/etc/config/system
+/etc/config/dhcp
+/etc/config/firewall
+/etc/config/wireless
+/etc/config/dropbear
+/etc/config/uhttpd
+/etc/dropbear/
+/etc/uhttpd.crt
+/etc/uhttpd.key

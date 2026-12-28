@@ -51,3 +51,6 @@ with open(image, "rb") as root:
         sys.exit("Insufficient p14 space for the F2FS overlay")
     print(f"SquashFS uses {used} bytes; rootfs_data starts at {offset} in p14")
 PY
+upgrades=("$dest"/*-openstick-"$profile"-squashfs-sysupgrade.tar)
+[[ ${#upgrades[@]} == 1 ]]
+bash ufi/check-squashfs-upgrade.sh "${upgrades[0]}" "$board" "${boot[0]}" "$work/system.raw"
