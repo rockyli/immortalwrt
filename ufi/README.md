@@ -26,6 +26,15 @@ git diff --stat a0863614715f843cea107748399b46f4e46df4b1 7fe583d96eabe34efdc2f76
 
 `master` 跟踪 ImmortalWrt 官方 `master`，本系列的固件改动在 `ufi-v25.12.2` 上维护。采用下一条大版本时，从选定的官方正式标签建立候选分支，移植板级改动并按标签更新 feeds。构建、启动、USB 管理、Wi-Fi、蜂窝注册和数据通信逐项记录。单臂旁路脚本作为系统启动后的配置阶段独立验收。
 
+## 蜂窝自动拨号
+
+`ufi-25.12-regmon` 用两块板的 ext4 和 SquashFS 分别验证方案 F。同步锁定的 feeds 后，在安装软件包前对 `feeds/openstick` 应用 `ufi/openstick-regmon.patch`。SquashFS 另加 `ufi/openstick-squashfs.patch`。CI 对照 UFI003C 实验脚本的 SHA-256，离线模拟注册延迟和停止条件，再比对成品镜像及安装 PSG 依赖后的拨号脚本。
+
+- F 适用于设备为 `qcom-soc` 且未启用 `force_connection` 的 `modem` 接口。沿用原连接参数和自动连接开关。第一次直接调用 `simple-connect`，仅在 `MobileEquipment.NetworkTimeout` 后最多等 5 秒再试一次。
+- 两次超时后由同一个 netifd 进程每 10 秒查询一次注册状态。等待期间接口保持 pending，搜网时不反复拨号。确认已注册到本地网络或允许的漫游网络后再拨。第三次超时且注册一直未变时冷却 60 秒。每次接口启动最多拨四次，等待注册本身不设时限。
+- 停用接口、关闭自动连接、已存在数据连接、SIM 不可用、注册被拒绝或持续无法读取状态时停止重试。恢复过程不循环禁用和启用 Modem。
+- 每块板独立冷启动验收。用 `logread | grep 'UFI-F:'` 核对尝试次数和开机秒数，用 `ubus call network.interface.modem status` 确认 `up=true` 和 `wwan0`，再验证绑定该接口的连通性和 DNS。若前两次都超时，应先看到 `monitor begin`，注册后出现 `monitor ready` 及下一次拨号。首次或第二次成功时不会进入监控。无需安装旧版实验脚本。
+
 ## 升级包和软件源
 
 两块板的 ext4 构建分别归档 Fastboot boot/system 镜像和解压后的 sysupgrade.tar。旧 x7780 及首版 351d5f293a8 没有此平台处理器，首次迁移使用已核对布局的 LK1ST Fastboot。后续版本可从带本处理器的 ext4 系统运行 `sysupgrade -T /tmp/固件.tar` 做无写入检查。CI 验证制包、ext4、完整性和负例，真机在线升级仍须单独实测。

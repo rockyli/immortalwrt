@@ -37,6 +37,13 @@ case "$filesystem" in
 esac
 [[ $(cat "$root/usr/share/ufi/pcb") == "$board" ]]
 
+check_regmon() {
+    local script=lib/netifd/proto/modemmanager.sh
+    test -x "$root/$script"
+    cmp "feeds/openstick/net/modemmanager/files/$script" "$root/$script"
+    echo "$board $filesystem: UFI-F modem script matches the tested feed ($1)"
+}
+
 manifest_version() {
     awk -v pkg="$1" -v board="$board" '
         $1 == pkg && $2 == "-" && NF == 3 { version=$3; count++ }
@@ -155,6 +162,7 @@ core=$(sudo find "$root" -xdev \( -type f -o -type l \) \( -name clash_meta -o -
 
 check_security
 check_luci
+check_regmon factory
 [[ -s "$root/lib/libustream-ssl.so" && -x "$root/usr/bin/openssl" ]]
 for file in /etc/uhttpd.key /etc/uhttpd.crt; do
     [[ ! -e "$root$file" && ! -L "$root$file" ]]
@@ -185,6 +193,7 @@ sudo "$PWD/staging_dir/host/bin/apk" --root "$root" --arch aarch64_generic add \
     "kernel=$kernel" "${modules[@]}" "${deps[@]}"
 check_security
 check_luci
+check_regmon after-psg
 [[ -s "$root/usr/lib/lua/luci/controller/openclash.lua" ]]
 [[ -s "$root/usr/share/rpcd/acl.d/luci-app-openclash.json" ]]
 for pkg in tailscale luci-app-tailscale-community luci-app-openclash; do

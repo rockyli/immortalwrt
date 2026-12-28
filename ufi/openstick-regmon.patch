@@ -1,0 +1,191 @@
+diff --git a/net/modemmanager/files/lib/netifd/proto/modemmanager.sh b/net/modemmanager/files/lib/netifd/proto/modemmanager.sh
+--- a/net/modemmanager/files/lib/netifd/proto/modemmanager.sh
++++ b/net/modemmanager/files/lib/netifd/proto/modemmanager.sh
+@@ -568,8 +568,133 @@
+         fi
+         return 1
+     }
++}
++ufi_f_log() {
++    echo "UFI-F: $* uptime=$(cut -d. -f1 /proc/uptime)s"
+ }
+ 
++# This is the foreground netifd setup process. No detached task and no recursive ifup.
++# Recheck ownership after sleeps and immediately before each retry.
++ufi_f_pending() {
++    local info flags
++    info=$(ubus -t 4 call network.interface.modem status 2>/dev/null) || return 1
++    flags=$(printf '%s\n' "$info" | jsonfilter -e '@.up' -e '@.pending' -e '@.available' -e '@.autostart' 2>/dev/null) || return 1
++    [ "$flags" = "false
++true
++true
++true" ] || return 1
++    case "$(uci -q get network.modem.auto || :)" in ""|1|true|on|yes) ;; *) return 1 ;; esac
++    case "$(uci -q get network.modem.autoconnect || :)" in ""|1|true|on|yes) ;; *) return 1 ;; esac
++    [ "$(uci -q get network.modem.device)" = qcom-soc ] || return 1
++    [ "$(uci -q get network.modem.proto)" = modemmanager ] || return 1
++}
++
++# After the first registration timeout, allow a second quick attempt as in E.
++# After two timeouts, wait passively for a registered modem, regardless of elapsed time.
++ufi_f_wait() {
++    local dev="$1" roaming="$2" next="$3"
++    local status state sim lock reg count now start delay last="" heartbeat=0
++    local stage=monitor ready=0 cooldown=0 read_errors=0
++    start=$(cut -d. -f1 /proc/uptime)
++    if [ "$next" -eq 2 ]; then
++        stage=quick
++    else
++        ufi_f_log "monitor begin next=$next interval=10s"
++        # A monitored redial already timed out. Do not hammer an unchanged home state.
++        [ "$next" -ne 4 ] || cooldown=$((start + 60))
++    fi
++    while :; do
++        ufi_f_pending || { ufi_f_log "stop reason=interface-not-pending"; return 1; }
++        if ! status=$(LC_ALL=C mmcli --modem="$dev" --timeout 4 --output-keyvalue 2>/dev/null); then
++            read_errors=$((read_errors + 1))
++            if [ "$read_errors" -ge 3 ]; then
++                ufi_f_log "stop reason=status-unavailable"
++                return 1
++            fi
++            ufi_f_log "$stage read-error=$read_errors no-dial"
++            sleep 10 || return 1
++            continue
++        fi
++        read_errors=0
++        state=$(modemmanager_get_field "$status" "modem.generic.state")
++        sim=$(modemmanager_get_field "$status" "modem.generic.sim")
++        lock=$(modemmanager_get_field "$status" "modem.generic.unlock-required")
++        reg=$(modemmanager_get_field "$status" "modem.3gpp.registration-state")
++        count=$(modemmanager_get_field "$status" "modem.generic.bearers.length")
++        case "$state" in
++            enabled|searching|registered) ;;
++            *) ufi_f_log "stop reason=modem-state state=$state"; return 1 ;;
++        esac
++        case "$sim" in
++            /org/freedesktop/ModemManager1/SIM/*) ;;
++            *) ufi_f_log "stop reason=no-sim"; return 1 ;;
++        esac
++        case "$lock" in
++            ""|--|none|unknown|sim-pin2|sim-puk2) ;;
++            *) ufi_f_log "stop reason=sim-locked"; return 1 ;;
++        esac
++        case "$count" in
++            ""|--|0) ;;
++            *) ufi_f_log "stop reason=bearer-present"; return 1 ;;
++        esac
++        ready=0
++        case "$reg" in
++            home) ready=1 ;;
++            roaming)
++                [ "$roaming" = yes ] || { ufi_f_log "stop reason=roaming-disabled"; return 1; }
++                ready=1 ;;
++            idle|searching|registering) cooldown=0 ;;
++            unknown|""|--) ;;
++            *) ufi_f_log "stop reason=registration-state reg=$reg"; return 1 ;;
++        esac
++        now=$(cut -d. -f1 /proc/uptime)
++        if [ "$ready" = 1 ] && [ "$state" = registered ] && [ "$now" -ge "$cooldown" ]; then
++            ufi_f_log "$stage ready next=$next reg=$reg waited=$((now - start))s"
++            return 0
++        fi
++        if [ "$stage" = quick ]; then
++            delay=$((start + 5 - now))
++            if [ "$delay" -le 0 ]; then
++                ufi_f_log "quick retry next=2 reason=wait-limit reg=$reg"
++                return 0
++            fi
++            ufi_f_log "quick wait reg=$reg sleep=$delay"
++        else
++            delay=10
++            if [ "$last" != "$state/$reg" ] || [ "$now" -ge "$heartbeat" ]; then
++                ufi_f_log "monitor waiting next=$next state=$state reg=$reg waited=$((now - start))s"
++                last="$state/$reg"
++                heartbeat=$((now + 120))
++            fi
++        fi
++        sleep "$delay" || return 1
++    done
++}
++
++ufi_f_connect() {
++    local dev="$1" args="$2" roaming="$3" attempt=1 result err
++    while [ "$attempt" -le 4 ]; do
++        if [ "$attempt" -gt 1 ]; then
++            ufi_f_wait "$dev" "$roaming" "$attempt" || return 1
++            ufi_f_pending || { ufi_f_log "stop reason=interface-not-pending"; return 1; }
++        fi
++        ufi_f_log "attempt=$attempt/4 simple-connect start"
++        if result=$(LC_ALL=C mmcli --modem="$dev" --timeout 120 --simple-connect="$args" 2>&1); then
++            ufi_f_log "attempt=$attempt/4 simple-connect OK"
++            return 0
++        fi
++        err=$(printf '%s\n' "$result" | sed -n 's/^.*org\.freedesktop\.ModemManager1\.Error\.\([A-Za-z0-9_.]*\):.*/\1/p' | head -n 1)
++        ufi_f_log "attempt=$attempt/4 simple-connect failed error=${err:-unclassified}"
++        if [ "$err" != MobileEquipment.NetworkTimeout ]; then
++            ufi_f_log "stop reason=not-registration-timeout"
++            return 1
++        fi
++        attempt=$((attempt + 1))
++    done
++    ufi_f_log "stop reason=retry-limit"
++    return 1
++}
++
+ proto_modemmanager_setup() {
+ 	local interface="$1"
+ 	logger -t modemmanager "DEBUG setup called for interface=${interface}"
+@@ -701,6 +826,10 @@
+ 		[ "$?" -ne "0" ] && return 1
+ 	fi
+ 
++    local ufi_f_active=0
++    if [ "$interface" = modem ] && [ "$device" = qcom-soc ] && [ "$force_connection" != 1 ]; then
++        ufi_f_active=1
++    else
+ 	# PLMN 注册（静默模式，失败不报错，由后续轮询确认注册结果）
+     if [ -z "${plmn}" ]; then
+         modemmanager_set_plmn "$device" "$interface" "" "$force_connection" 1 || true
+@@ -729,18 +858,18 @@
+         wait_reg=$((wait_reg + 5))
+     done
+ 
++    fi
+     # autoconnect 检查
+     json_get_vars autoconnect
+     autoconnect="${autoconnect:-1}"
+     if [ "${autoconnect}" = "0" ]; then
+-        echo "autoconnect disabled, modem registered but not connecting"
++        echo "autoconnect disabled"
+         return 0
+     fi
+ 
+ 
+ 
+ 	# setup connect args; APN mandatory (even if it may be empty)
+-	echo "starting connection with apn '${apn}'..."
+ 
+ 	# setup allow-roaming parameter
+ 	if [ -n "${allow_roaming}" ] && [ "${allow_roaming}" -eq 0 ];then
+@@ -764,6 +893,13 @@
+ 	append_param "${username:+user=${username}}"
+ 	append_param "${password:+password=${password}}"
+ 
++    if [ "$ufi_f_active" = 1 ]; then
++        ufi_f_connect "$device" "$connectargs" "$allow_roaming" || {
++            proto_notify_error "$interface" MM_CONNECT_FAILED
++            proto_block_restart "$interface"
++            return 1
++        }
++    else
+ 	mmcli --modem="${device}" --timeout 120 --simple-connect="${connectargs}" || {
+ 		if [ -n "${force_connection}" ] && [ "${force_connection}" -eq 1 ]; then
+ 			echo "Connection failed -> attempting restart"
+@@ -774,6 +910,7 @@
+ 		fi
+ 		return 1
+ 	}
++    fi
+ 
+ 	# check if Signal refresh rate is set
+ 	if [ -n "${signalrate}" ] && [ "${signalrate}" -eq "${signalrate}" ] 2>/dev/null; then

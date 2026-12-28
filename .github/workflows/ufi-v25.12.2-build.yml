@@ -1,7 +1,7 @@
 name: UFI firmware · 25.12
 on:
   push:
-    branches: [ufi-v25.12.2]
+    branches: [ufi-v25.12.2, ufi-25.12-regmon]
     paths-ignore:
       - .github/workflows/ufi-apk.yml
   workflow_dispatch:
@@ -21,7 +21,7 @@ permissions:
 jobs:
   firmware:
     name: 25.12-SNAPSHOT · ${{ matrix.board }} (${{ matrix.filesystem }})
-    if: github.ref == 'refs/heads/ufi-v25.12.2'
+    if: github.ref == 'refs/heads/ufi-v25.12.2' || github.ref == 'refs/heads/ufi-25.12-regmon'
     strategy:
       fail-fast: false
       matrix:
@@ -62,14 +62,24 @@ jobs:
           truncate -s 4096 "$RUNNER_TEMP/kernel-test"
           mkbootimg --kernel "$RUNNER_TEMP/kernel-test" --ramdisk /dev/null -o "$RUNNER_TEMP/boot-test.img"
           img2simg "$RUNNER_TEMP/kernel-test" "$RUNNER_TEMP/sparse-test.img"
-      - name: Install pinned feeds and select PCB
+      - name: Patch pinned OpenStick feed and test modem registration recovery
         run: |
+          set -euo pipefail
           cp ufi/feeds.conf feeds.conf
           ./scripts/feeds update -a
+          mm=feeds/openstick/net/modemmanager/files
+          proto="$mm/lib/netifd/proto/modemmanager.sh"
+          echo "0e87f80fda6783c25e7dfc14b866da3f242a78d18fb9d10033bc1e2c30f611f5  $proto" | sha256sum -c -
+          git -C feeds/openstick apply "$GITHUB_WORKSPACE/ufi/openstick-regmon.patch"
+          echo "e3b4078ee90f519ab0cff092976e15c2f7bf7e033cc05eef2d546934e6953dcb  $proto" | sha256sum -c -
+          sh -n "$proto"
+          sh ufi/test-regmon.sh "$proto" "$mm/usr/share/ModemManager/modemmanager.common"
           if [[ "$FS" == squashfs ]]; then
             git -C feeds/openstick apply "$GITHUB_WORKSPACE/ufi/openstick-squashfs.patch"
-            ./scripts/feeds update -i openstick
           fi
+          ./scripts/feeds update -i openstick
+      - name: Install pinned feeds and select PCB
+        run: |
           ./scripts/feeds install -a
           requested="$RUNNER_TEMP/ufi.config"
           fragments=(+ ufi/common.config "ufi/$BOARD.config")
