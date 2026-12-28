@@ -9,3 +9,11 @@
 /etc/dropbear/
 /etc/uhttpd.crt
 /etc/uhttpd.key
+/etc/config/tailscale
+/etc/tailscale/
+# The optional PSG listener is separate from LAN-only Dropbear.
+/etc/psg-tailnet-dropbear-source
+/etc/init.d/psg-tailnet-ssh
+/etc/rc.d/S98psg-tailnet-ssh
+/etc/rc.d/K11psg-tailnet-ssh
+/usr/libexec/psg-tailnet-dropbear

@@ -15,7 +15,8 @@ ufi_sq_verify() (
 	[ "$bytes" -le 512 ] || return 1
 	control=$(ufi_get "$image" CONTROL) || return 1
 	set -- $control
-	[ "$#" = 7 ] && [ "$1" = UFI-SQUASHFS-v1 ] && [ "$2" = "$pcb" ] &&
+	[ "$#" = 8 ] && [ "$1" = UFI-SQUASHFS-TS-v1 ] && [ "$2" = "$pcb" ] &&
+		printf '%s\n' "$8" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' &&
 		[ "$7" = "$(ufi_hash < "$layout")" ] || return 1
 	for bytes in "$3" "$5"; do
 		case "$bytes" in ''|0*|*[!0-9]*) return 1 ;; esac
@@ -80,6 +81,159 @@ ufi_sq_live() {
 	return 0
 }
 
+# The only remote transport on a deployed stick can be this node itself.
+# Never send keys, status JSON or profile contents to the console.
+ufi_ts_version_ok() {
+	awk -v installed="$1" -v nextver="$2" 'BEGIN {
+		if (installed !~ /^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$/ ||
+		    nextver !~ /^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$/) exit 1
+		gsub(/-r/, ".", installed); gsub(/-r/, ".", nextver)
+		split(installed, a, /[.]/); split(nextver, b, /[.]/)
+		for (i=1; i<=4; i++) if (a[i]+0 != b[i]+0) exit (b[i]+0 < a[i]+0)
+	}'
+}
+
+ufi_ts_dns_ok() {
+	local s server servers
+	[ "$(uci -q get dhcp.@dnsmasq[0].port)" != 0 ] || return 1
+	servers=$(uci -q get dhcp.@dnsmasq[0].server) || servers=''
+	for s in $servers; do
+		server=${s##*/}
+		case "$server" in
+			127.*|::1|::1#*|localhost*|0.0.0.0*|100.100.100.100*) return 1 ;;
+		esac
+	done
+	case "$(uci -q get dhcp.@dnsmasq[0].noresolv)" in
+		1|true|yes|on)
+			# Without peer DNS a non-domain-specific resolver is mandatory.
+			for s in $servers; do case "$s" in [0-9]*.*.*.*) return 0 ;; esac; done
+			return 1 ;;
+	esac
+	case "$(uci -q get dhcp.@dnsmasq[0].resolvfile)" in
+		''|/tmp/resolv.conf.d/resolv.conf.auto) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+ufi_ts_check_live() (
+	local state=/etc/tailscale/tailscaled.state status backend node service current candidate pid
+	[ "$(uci -q get tailscale.settings.state_file)" = "$state" ] &&
+		[ ! -L /etc/tailscale ] && [ ! -L "$state" ] || {
+		echo 'UFI: require the standard persistent Tailscale state path.' >&2
+		return 1
+	}
+	status=$(tailscale status --json 2>/dev/null) || return 1
+	backend=$(printf '%s' "$status" | jsonfilter -e '@.BackendState') || return 1
+	node=$(printf '%s' "$status" | jsonfilter -e '@.Self.ID') || node=''
+	# Fresh, never-enrolled boards may still be upgraded locally.
+	if [ "$backend" = NeedsLogin ] && [ -z "$node" ] &&
+	   [ ! -e /etc/init.d/psg-tailnet-ssh ] && [ ! -e /etc/psg-tailnet-dropbear-source ] &&
+	   ! uci -q get firewall.tailscale_zone >/dev/null; then
+		return 0
+	fi
+	[ "$backend" = Running ] && [ -n "$node" ] && [ -s "$state" ] && [ -f "$state" ] &&
+		[ "$(printf '%s' "$status" | jsonfilter -e '@.Self.Online')" = true ] || {
+		echo 'UFI: Tailscale is not online with a persistent identity.' >&2
+		return 1
+	}
+	pid=$(pidof tailscaled) || return 1
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	tr '\000' '\n' < "/proc/$pid/cmdline" | awk -v file="$state" '
+		$0=="--state" {getline; if ($0==file) ok=1}
+		$0=="--state=" file {ok=1}
+		END {exit !ok}' || return 1
+	current=$(awk '/^P:/ {p=$0} p=="P:tailscale" && /^V:/ {print substr($0,3)}' /lib/apk/db/installed)
+	candidate=$(ufi_get "$1" CONTROL | awk '{print $8}')
+	ufi_ts_version_ok "$current" "$candidate" || {
+		echo 'UFI: missing Tailscale package or incompatible downgrade.' >&2
+		return 1
+	}
+	for service in tailscale dropbear firewall dnsmasq uhttpd network; do
+		"/etc/init.d/$service" enabled >/dev/null 2>&1 || {
+			echo "UFI: $service must be enabled on boot." >&2
+			return 1
+		}
+	done
+	for service in tailscale dropbear firewall network dhcp uhttpd; do
+		[ -z "$(uci -q changes "$service")" ] || {
+			echo "UFI: pending changes in $service." >&2
+			return 1
+		}
+	done
+	ufi_ts_dns_ok || {
+		echo 'UFI: ensure DNS works without local proxies before upgrading.' >&2
+		return 1
+	}
+	# This profile uses PSG-managed system SSH, with no SSH or HTTPS on WAN.
+	[ "$(uci -q get firewall.tailscale_zone.device)" = tailscale0 ] &&
+		[ "$(uci -q get firewall.tailscale_zone.input)" = REJECT ] &&
+		[ "$(uci -q get firewall.tailscale_ssh.src)" = tailscale ] &&
+		[ "$(uci -q get firewall.tailscale_ssh.dest_port)" = 22 ] &&
+		[ "$(uci -q get firewall.tailscale_ssh.target)" = ACCEPT ] &&
+		[ "$(uci -q get firewall.tailscale_luci.src)" = tailscale ] &&
+		[ "$(uci -q get firewall.tailscale_luci.dest_port)" = 443 ] &&
+		[ "$(uci -q get firewall.tailscale_luci.target)" = ACCEPT ] &&
+		/etc/init.d/psg-tailnet-ssh enabled &&
+		/usr/libexec/psg-tailnet-dropbear ready || {
+		echo 'UFI: verify PSG Tailnet firewall and persistent SSH listener first.' >&2
+		return 1
+	}
+)
+
+ufi_ts_same_file() (
+	set -o pipefail
+	local saved
+	[ -f "$2" ] && [ ! -L "$2" ] || return 1
+	saved=$(tar -xzOf "$1" "${2#/}" 2>/dev/null | ufi_hash) || return 1
+	[ "$saved" = "$(ufi_hash < "$2")" ]
+)
+
+platform_check_backup() (
+	# Called before handoff to procd, while SSH and the old system still work.
+	local archive="$1" image="$2" path n=0 link
+	ufi_ts_check_live "$image" || return 1
+	if [ ! -e /etc/init.d/psg-tailnet-ssh ]; then
+		[ "${SAVE_CONFIG:-1}" = 0 ] || ufi_sq_backup_ok "$archive"
+		return $?
+	fi
+	[ "${SAVE_CONFIG:-1}" = 1 ] && [ -z "${CONF_IMAGE:-}" ] &&
+		[ "${SAVE_OVERLAY:-0}" = 0 ] && ufi_sq_backup_ok "$archive" || {
+		echo 'UFI: keep standard settings; no reset, overlay copy or external archive.' >&2
+		return 1
+	}
+	for path in /etc/tailscale/tailscaled.state /etc/config/tailscale /etc/config/network \
+		/etc/config/dhcp /etc/config/firewall /etc/config/dropbear /etc/config/uhttpd \
+		/etc/uhttpd.key /etc/uhttpd.crt /etc/shadow /etc/psg-tailnet-dropbear-source \
+		/etc/init.d/psg-tailnet-ssh /usr/libexec/psg-tailnet-dropbear; do
+		ufi_ts_same_file "$archive" "$path" || {
+			echo "UFI: backup missing or changed $path." >&2
+			return 1
+		}
+	done
+	for path in /etc/dropbear/dropbear_*_host_key; do
+		[ -s "$path" ] || continue
+		ufi_ts_same_file "$archive" "$path" || return 1
+		n=$((n+1))
+	done
+	[ "$n" -gt 0 ] || return 1
+	if [ -s /etc/dropbear/authorized_keys ]; then
+		ufi_ts_same_file "$archive" /etc/dropbear/authorized_keys || return 1
+	fi
+	for link in S98psg-tailnet-ssh K11psg-tailnet-ssh; do
+		[ "$(readlink "/etc/rc.d/$link")" = ../init.d/psg-tailnet-ssh ] &&
+			tar -tzf "$archive" | grep -Fx "etc/rc.d/$link" >/dev/null || return 1
+	done
+	echo 'UFI: Tailnet node state, management keys and PSG SSH service verified.' >&2
+)
+
+platform_pre_upgrade() {
+	# stage2 still sees the previous root. Guard a missing handoff even if a
+	# caller skipped /sbin/sysupgrade and invoked system.sysupgrade directly.
+	[ -e /etc/init.d/psg-tailnet-ssh ] || return 0
+	[ -n "$UPGRADE_BACKUP" ] && ufi_sq_backup_ok "$UPGRADE_BACKUP" &&
+		tar -tzf "$UPGRADE_BACKUP" | grep -Fx etc/tailscale/tailscaled.state >/dev/null || exit 1
+}
+
 platform_check_image() {
 	ufi_identify && ufi_sq_live || {
 		echo 'UFI: expected this PCB, factory p12/p14 layout and SquashFS/F2FS.' >&2
@@ -89,6 +243,7 @@ platform_check_image() {
 		echo 'UFI: invalid SquashFS upgrade package, board, layout or checksum.' >&2
 		return 74
 	}
+	ufi_ts_check_live "$1" || return 74
 	awk '/^MemAvailable:/ {ok=($2 >= 49152)} END {exit !ok}' /proc/meminfo &&
 		[ "$(wc -l < /proc/swaps)" -eq 1 ] || {
 		echo 'UFI: stop swap and leave 48 MiB of available RAM after uploading.' >&2
@@ -121,7 +276,7 @@ ufi_sq_write() (
 	control=$(ufi_get "$image" CONTROL) || return 1
 	set -f
 	set -- $control
-	[ "$#" = 7 ] || return 1
+	[ "$#" = 8 ] && [ "$1" = UFI-SQUASHFS-TS-v1 ] || return 1
 	if [ -n "$backup" ]; then
 		ufi_sq_backup_ok "$backup" || { echo 'UFI: invalid config backup' >&2; return 1; }
 	else

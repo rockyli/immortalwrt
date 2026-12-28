@@ -50,19 +50,23 @@ git diff --stat a0863614715f843cea107748399b46f4e46df4b1 7fe583d96eabe34efdc2f76
 | 所在系统 | 可用的更新方式 |
 | --- | --- |
 | 旧 SquashFS、ext4 或其他布局 | 旧 SquashFS 及同布局 ext4 迁移到新版 SquashFS 用同板 Fastboot 镜像。布局不同则停止，先确认恢复路径。 |
-| 已内置 `UFI-SQUASHFS-v1` 处理器 | LuCI 或 SSH 上传同一 PCB 的 `*-squashfs-sysupgrade.tar`。不能上传制品 ZIP、单个 IMG 或 ext4 包。 |
+| 已内置 `UFI-SQUASHFS-TS-v1` 处理器 | LuCI 或 SSH 上传同一 PCB 的 `*-squashfs-sysupgrade.tar`。不能上传制品 ZIP、单个 IMG 或 ext4 包。 |
 
-1. 从可信构建下载对应 PCB 的制品，核对 `source.sha` 和 `SHA256SUMS`。在设备上确认 `grep -F UFI-SQUASHFS-v1 /rom/lib/upgrade/platform.sh` 有结果。用 `sysupgrade -l` 检查网络、管理员密码文件、Dropbear、HTTPS 等备份范围。运行 `sysupgrade -b /tmp/ufi-backup.tar.gz`，把备份安全拷到设备外。备份含密钥和密码摘要，不要上传到公开位置。
-2. 通过独立的 LAN 管理机或上游 VPN 确认能访问设备。保留设置会重建 F2FS，只恢复配置归档中的文件。后装的 Tailscale、OpenClash 和 Mihomo 需要重新部署。若只能依靠棒端 Tailscale 连入，请先安排其他通道。保持 WAN 管理端口关闭。
-3. LuCI 进入「系统 → 备份/升级」，上传正确的 tar，核对摘要，保留设置。SSH 方式先传到 `/tmp/ufi.tar`，运行 `sha256sum /tmp/ufi.tar` 与制品核对，再运行 `sysupgrade -T /tmp/ufi.tar`。校验返回 0 且已做好恢复准备时，执行 `sysupgrade /tmp/ufi.tar`。不使用强制选项。清空配置的 `-n` 只在现场独立测试。
+1. 从可信构建下载包含 Tailscale 的对应 PCB 制品，核对 `source.sha` 和 `SHA256SUMS`。在设备上确认 `grep -F UFI-SQUASHFS-TS-v1 /rom/lib/upgrade/platform.sh` 有结果。用 `sysupgrade -l` 检查网络、管理员密码文件、Dropbear、HTTPS 等备份范围。运行 `sysupgrade -b /tmp/ufi-backup.tar.gz`，把备份安全拷到设备外。备份含密钥和密码摘要，不要上传到公开位置。
+2. SquashFS 自带 Tailscale 守护进程、CLI、TUN、ip-full 和 ss，不携带任何节点身份。首次迁移后在本机用 PSG 的 Tailscale 引导流程完成授权、管理防火墙和 SSH 监听。先确认普通重启后可从独立 Tailnet 客户端登录 SSH 及 HTTPS。OpenClash、Mihomo 和两个应用面板仍由 PSG 部署。确保 DNS 不依赖这些应用。保留设置只恢复备份内的文件，无法恢复其他应用本身。
+3. LuCI 进入「系统 → 备份/升级」，上传正确的 tar，核对摘要，保留设置。SSH 方式先传到 `/tmp/ufi.tar`，运行 `sha256sum /tmp/ufi.tar` 与制品核对，再运行 `sysupgrade -T /tmp/ufi.tar`。校验返回 0 且已做好恢复准备时，执行 `sysupgrade /tmp/ufi.tar`。不使用强制选项。已部署 PSG 的 Tailnet 设备只接受标准保留配置升级，拒绝清空配置、外部恢复归档和复制整个可写层。
 4. 升级会中断 SSH 和网络。保持供电。重连后检查板型、固件版本、挂载、旧密码或公钥、管理地址、证书指纹、Wi-Fi、拨号和 DNS。首次现场测试可在备份范围内外分别创建无敏感内容的标记，用 `sysupgrade -l` 确认范围。只有在范围内的标记应该保留。再普通重启一次，检查相同项目。不同版本之间应确认新版本号生效。
-5. 检查器要求上传后可用内存至少 48 MiB、无 swap、除可写层外无其他绑定的 loop。配置归档使用标准 gzip，压缩后不超过 16 MiB、解压后不超过 32 MiB，保留设置时应包含 `etc/config/network` 和 `etc/shadow`。可先运行 `( . /lib/upgrade/platform.sh && ufi_sq_backup_ok /tmp/ufi-backup.tar.gz )` 检查归档，返回 0 表示通过。镜像预检本身不执行备份和写入。
+5. 检查器要求上传后可用内存至少 48 MiB、无 swap、除可写层外无其他绑定的 loop。配置归档使用标准 gzip，压缩后不超过 16 MiB、解压后不超过 32 MiB，保留设置时应包含 `etc/config/network` 和 `etc/shadow`。可先运行 `( . /lib/upgrade/platform.sh && ufi_sq_backup_ok /tmp/ufi-backup.tar.gz )` 检查归档，返回 0 表示通过。镜像预检本身不执行备份和写入。正式升级在断开会话前还会检查实际生成的备份。
+
+远程模式检查已在线的节点、持久化状态路径、开机服务、独立 DNS 配置和 PSG 管理防火墙。使用默认的 LAN Dropbear 加 PSG 单独监听 Tailnet IPv4 的服务。检查真实归档中的节点状态、管理密钥、监听程序、配置和启动链接。目标包必须具备回连能力，且内置 Tailscale 版本不能低于设备的已装版本。若独立升级过 Tailscale，先检查目标版本。不要把备份恢复到另一台板子。
+
+重启后由 procd 启动使用原状态文件的 tailscaled。PSG 监听程序随 tailscale0 就绪重新绑定 SSH。固件不会自动输入认证密钥、覆盖现有 ACL 或放开 WAN 管理。节点授权失效、运营商不可达、DNS 故障或掉电仍可能造成失联。正式异地升级前，先在手边用不同提交测试。核对原节点 ID 与地址、新启动 ID 及目标版本，再从授权客户端建立全新的 SSH 和 HTTPS 会话。断电重启及延迟注册后也应恢复。
 
 CI 比对升级包与 Fastboot 镜像，用临时文件模拟清空及保留设置两种写入，另测板型、分区、归档与偏移错误。升级时在 RAM 再次核对目标和包，确认旧挂载和 loop 已释放。先写 p14，在新 SquashFS 末尾按 64 KiB 对齐放入配置备份或重置标记，再写 p12。启动时由 fstools 建立 F2FS，preinit 恢复备份。CI 不能证明设备释放挂载、启动和恢复连接的实际结果。
 
 ## SquashFS 首刷和恢复出厂验收
 
-旧版 SquashFS（包括 `e3ed7061e8` 和 `331c4d7dc1`）拒绝在线升级。首次迁移到支持升级的版本仍使用 Fastboot。只读系统和 F2FS 可写层共用该板现有的 p14/rootfs。刷写会覆盖当前系统、设置和本地凭据。保留本板已实测的 ext4 配对镜像和必要的个人配置，用于回退。
+迁移前请跳过只用于测试升级机制、缺少棒端回连能力的 `39f81c195c`。旧版 SquashFS（包括 `e3ed7061e8` 和 `331c4d7dc1`）拒绝在线升级。首次迁移到支持升级的版本仍使用 Fastboot。只读系统和 F2FS 可写层共用该板现有的 p14/rootfs。刷写会覆盖当前系统、设置和本地凭据。保留本板已实测的 ext4 配对镜像和必要的个人配置，用于回退。
 
 1. 核对 PCB 丝印、运行系统的 `/usr/share/ufi/pcb`、p12/p14 布局以及制品内两份镜像的 SHA-256。只连接待刷设备。使用同一制品的 `-squashfs-system.img` 和 `-squashfs-boot.img`，在 Fastboot 中依次写入 `rootfs` 和 `boot`，两步成功后再重启。
 2. 首次启动核对 PCB、发行版 25.12-SNAPSHOT 和内核 6.12.122。运行 `awk '$2=="/rom" || $2=="/overlay" || $2=="/"' /proc/mounts`，应看到只读 SquashFS、可写 loop/F2FS 和合并后的 overlay 根。用 `df -h /overlay` 记录空间。
@@ -79,7 +83,7 @@ LAN 管理地址为 `192.168.4.1/24`。上网棒为 USB 和 Wi-Fi 接入的客�
 
 ## PSG 安装前提与真机验收
 
-每个板型的构建分别检查最终 manifest 和 system.img 的 APK 安装数据库。四个模块包 tun、inet-diag、nft-tproxy、netlink-diag 均须依赖镜像内 kernel 包的精确 ABI。CI 使用镜像自带的 apk 刷新签名索引，对已固定 SHA-256 的 OpenClash 0.48.002 APK、PSG v2.4.5 依赖、ss、Tailscale 和其 LuCI 面板进行一次联合安装模拟。失败详情在对应板的 apk-compatibility.txt。ss 和 Tailscale 使用届时官方源的可解版本，报告记录实际求解结果。
+每个板型的构建分别检查最终 manifest 和 system.img 的 APK 安装数据库。四个模块包 tun、inet-diag、nft-tproxy、netlink-diag 均须依赖镜像内 kernel 包的精确 ABI。CI 使用镜像自带的 apk 刷新签名索引，对已固定 SHA-256 的 OpenClash 0.48.002 APK、PSG v2.4.5 依赖、ss、Tailscale 和其 LuCI 面板进行一次联合安装模拟。失败详情在对应板的 apk-compatibility.txt。SquashFS 自带 ss 和 Tailscale，ext4 使用届时官方源的可解版本，报告记录实际求解结果。
 
 | 板型 | 改动前的真机软件检查 | 新版 TUN / TPROXY / OpenClash 与 Mihomo / Tailscale |
 | --- | --- | --- |
@@ -107,7 +111,7 @@ NFT
 
 ## LuCI、OpenClash 和 HTTPS 的新版验收
 
-两块板使用同一源码提交和 `ufi/feeds.conf` 锁定的 feeds，在构建时配套安装 ucode、libucode、ucode-mod-lua、luci-base、luci-lua-runtime、luci-compat。Tailscale、Tailscale LuCI 面板、OpenClash 和 Mihomo 均由部署阶段提供。CI 检查出厂镜像的 manifest、已装包数据库和核心文件。CI 在每块板的 system.img 副本上加载 Lua 模块，再安装 PSG v2.4.5 的依赖、面板和固定版本的 OpenClash APK，复查运行库版本、Lua 模块加载、Tailscale 版本与实际菜单路径。此处使用 OpenClash 0.48.002 作兼容性基线；后续新发布的插件和核心还需在部署时验证。该安装跳过包脚本；登录、服务状态和网络访问按下表在硬件上验收。
+两块板使用同一源码提交和 `ufi/feeds.conf` 锁定的 feeds，在构建时配套安装 ucode、libucode、ucode-mod-lua、luci-base、luci-lua-runtime、luci-compat。SquashFS 内置 Tailscale 核心和 CLI，ext4 仍由部署阶段安装。两种格式都由 PSG 提供 Tailscale 面板、OpenClash 和 Mihomo。CI 检查出厂镜像的 manifest、已装包数据库和核心文件。CI 在每块板的 system.img 副本上加载 Lua 模块，再安装 PSG v2.4.5 的依赖、面板和固定版本的 OpenClash APK，复查运行库版本、Lua 模块加载、Tailscale 版本与实际菜单路径。此处使用 OpenClash 0.48.002 作兼容性基线；后续新发布的插件和核心还需在部署时验证。该安装跳过包脚本；登录、服务状态和网络访问按下表在硬件上验收。
 
 uHTTPd 首次启动时通过设备自身的随机源生成密钥和自签证书。首次连接请从设备本地核对证书指纹。已有监听地址和已有证书可随保留配置升级恢复。请在干净首次启动的两台设备上做证书独立性检查。
 

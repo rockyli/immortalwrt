@@ -429,6 +429,12 @@ if [ $TEST -eq 1 ]; then
 	exit 0
 fi
 
+# A platform relying on a local management service may need to verify the
+# actual archive before procd closes that service and the current session.
+if type platform_check_backup >/dev/null 2>&1; then
+	platform_check_backup "${CONF_TAR}" "$IMAGE" || exit 1
+fi
+
 install_bin /sbin/upgraded
 v "Commencing upgrade. Closing all shell sessions."
 

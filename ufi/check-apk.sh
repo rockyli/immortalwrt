@@ -33,6 +33,7 @@ case "$filesystem" in
         if grep -q '^rootfs-resizer ' "${manifests[0]}"; then exit 1; fi
         cmp "$root/etc/uci-defaults/openstick_tweak" feeds/openstick/utils/openstick-tweaks/files/openstick_tweak
         cmp "$root/lib/upgrade/keep.d/ufi-management" target/linux/msm89xx/ufi/keep-management
+        grep -Fq 'platform_check_backup "${CONF_TAR}" "$IMAGE" || exit 1' "$root/sbin/sysupgrade"
         cat target/linux/msm89xx/ufi/platform-{common,squashfs}.sh | cmp - "$root/lib/upgrade/platform.sh"
         ;;
     *) echo "Unsupported filesystem: $filesystem" >&2; exit 1 ;;
@@ -169,9 +170,51 @@ check_luci() {
     echo "$board: image package versions match and the Lua bridge loads"
 }
 
-# Ensure neither the PCB profile nor a new transitive dependency brings the
-# deployment-managed applications back into the factory image.
-for pkg in tailscale luci-app-tailscale-community luci-app-openclash mihomo; do
+# SquashFS needs the Tailnet client before the first package download.
+# The upgrade root was compared byte-for-byte with this same factory root.
+check_tailnet() {
+    local phase=$1 pkg version cli state
+    version=$(awk -v RS='' -v FS='\n' '
+        /(^|\n)P:tailscale(\n|$)/ {
+            for (i=1; i<=NF; i++) if ($i ~ /^V:/) print substr($i,3)
+        }
+    ' "$db")
+    if [[ $phase == factory ]]; then
+        [[ $version == 1.106.4-r2 ]] || { echo "$board: expected tailscale 1.106.4-r2, found $version" >&2; exit 1; }
+        for pkg in tailscale ip-full ss ca-bundle; do
+            check_installed "$pkg" "$(manifest_version "$pkg")" ""
+        done
+        state=$(sudo find "$root" -xdev \( -name tailscaled.state -o -name 'tailscaled.state.*' \
+            -o -path "$root/etc/tailscale/*" ! -type d \) -print -quit)
+        if [[ -n "$state" ]] || sudo grep -Eq '^[[:space:]]*option[[:space:]].*tskey-' "$root/etc/config/tailscale"; then
+            echo "$board: unexpected Tailnet identity or state in image" >&2
+            exit 1
+        fi
+    fi
+
+    [[ -s "$root/etc/config/tailscale" && -x "$root/etc/init.d/tailscale" ]]
+    [[ $(readlink "$root/etc/rc.d/S80tailscale") == ../init.d/tailscale ]]
+    [[ -x "$root/usr/sbin/tailscaled" && -L "$root/usr/sbin/tailscale" ]]
+    [[ $(readlink "$root/sbin/ip") == */libexec/ip-full ]]
+    grep -Fq '/etc/tailscale/tailscaled.state' "$root/etc/config/tailscale"
+    guest /sbin/ip -V
+    guest /usr/sbin/ss -V
+    grep -qx -- '-----BEGIN CERTIFICATE-----' "$root/etc/ssl/certs/ca-certificates.crt"
+    cli=$(guest /usr/sbin/tailscale version | sed -nE '1s/^v?([0-9]+(\.[0-9]+)+).*/\1/p')
+    [[ -n "$cli" && "$cli" == "${version%-r*}" ]] || {
+        echo "$board $phase: Tailscale CLI $cli does not match APK $version" >&2
+        exit 1
+    }
+    echo "$board $phase: Tailscale $version, startup link, CA bundle, ip-full and ss verified"
+}
+
+excluded=(luci-app-tailscale-community luci-app-tailscale luci-app-openclash mihomo)
+if [[ "$filesystem" == squashfs ]]; then
+    check_tailnet factory
+else
+    excluded+=(tailscale)
+fi
+for pkg in "${excluded[@]}"; do
     if awk -v p="$pkg" '$1 == p {found=1} END {exit !found}' "${manifests[0]}" ||
        grep -Fxq "P:$pkg" "$db"; then
         echo "$board: factory image contains deployment-managed package $pkg" >&2
@@ -215,6 +258,7 @@ sudo "$PWD/staging_dir/host/bin/apk" --root "$root" --arch aarch64_generic add \
 check_security
 check_luci
 check_regmon after-psg
+if [[ "$filesystem" == squashfs ]]; then check_tailnet after-psg; fi
 [[ -s "$root/usr/lib/lua/luci/controller/openclash.lua" ]]
 [[ -s "$root/usr/share/rpcd/acl.d/luci-app-openclash.json" ]]
 for pkg in tailscale luci-app-tailscale-community luci-app-openclash; do

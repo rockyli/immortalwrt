@@ -34,6 +34,11 @@ reject ufi_match_layout "$tmp/sys" "$spec"
 fwtool -i "$tmp/meta" "$image"
 jq -e '.supported_devices | index("thwc,ufi001c") != null' "$tmp/meta"
 ufi_sq_verify "$image" "$pcb" "$spec"
+ufi_ts_version_ok 1.106.4-r2 1.106.4-r2
+ufi_ts_version_ok 1.99.8-r2 1.106.4-r2
+reject ufi_ts_version_ok 1.110.1-r1 1.106.4-r2
+reject ufi_ts_version_ok 1.106.4-r3 1.106.4-r2
+reject ufi_ts_version_ok unknown 1.106.4-r2
 reject ufi_sq_verify "$image" "$other" "$spec"
 reject ufi_sq_verify "$image" "$pcb" "$wrong"
 head -c 4096 "$image" > "$tmp/short"
@@ -56,6 +61,12 @@ cmp -n "$((offset + 4096))" "$raw" "$root"
 mkdir -p "$tmp/etc/config"
 echo "uci-test-$pcb" > "$tmp/etc/config/network"
 echo 'fixture' > "$tmp/etc/shadow"
+mkdir -p "$tmp/etc/tailscale"
+echo 'synthetic fixture' > "$tmp/etc/tailscale/tailscaled.state"
+tar -cf - -C "$tmp" etc/config/network etc/shadow etc/tailscale/tailscaled.state | gzip -n > "$tmp/tailnet"
+(cd "$tmp" && ufi_ts_same_file "$tmp/tailnet" etc/tailscale/tailscaled.state)
+echo changed >> "$tmp/etc/tailscale/tailscaled.state"
+(cd "$tmp" && reject ufi_ts_same_file "$tmp/tailnet" etc/tailscale/tailscaled.state)
 tar -cf - -C "$tmp" etc/config/network etc/shadow | gzip -n > "$tmp/backup"
 tar -cf - -C "$tmp" etc/shadow | gzip -n > "$tmp/no-network"
 reject ufi_sq_write "$image" "$root" "$kernel" "$tmp/no-network"
@@ -79,6 +90,8 @@ bad_package() {
     reject ufi_sq_verify "$tmp/bad" "$pcb" "$spec"
 }
 cp "$tmp/archive/CONTROL" "$tmp/original"
+sed -i 's/UFI-SQUASHFS-TS-v1/UFI-SQUASHFS-v1/' "$tmp/archive/CONTROL"
+bad_package
 sed -i 's/UFI-SQUASHFS-v1/UFI-EXT4-v1/' "$tmp/archive/CONTROL"
 bad_package
 cp "$tmp/original" "$tmp/archive/CONTROL"

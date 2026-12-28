@@ -17,6 +17,10 @@ reader=$(command -v unsquashfs || command -v unsquashfs4)
 "$reader" -cat "$root" usr/share/ufi/pcb > "$tmp/pcb"
 printf '%s\n' "$pcb" | cmp - "$tmp/pcb"
 "$reader" -cat "$root" usr/share/ufi/layout-v1 | cmp - "$layout"
+ts_version=$("$reader" -cat "$root" lib/apk/db/installed |
+    awk '/^P:/ {p=$0} p=="P:tailscale" && /^V:/ {print substr($0,3)}')
+[[ $ts_version =~ ^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$ ]]
+"$reader" -cat "$root" etc/init.d/tailscale | grep -F -- '/etc/tailscale/tailscaled.state' >/dev/null
 
 # fstools derives rootfs_data from bytes_used. Keep its first sector out of
 # this payload so the upgrade handler can place a backup or a reset marker.
@@ -54,10 +58,10 @@ PY
 
 cp "$boot" "$tmp/boot.img"
 hash() { sha256sum "$1" | cut -d' ' -f1; }
-printf 'UFI-SQUASHFS-v1 %s %s %s %s %s %s\n' \
+printf 'UFI-SQUASHFS-TS-v1 %s %s %s %s %s %s %s\n' \
     "$pcb" "$(stat -c %s "$tmp/boot.img")" "$(hash "$tmp/boot.img")" \
     "$(stat -c %s "$tmp/root.squashfs")" "$(hash "$tmp/root.squashfs")" \
-    "$(hash "$layout")" > "$tmp/CONTROL"
+    "$(hash "$layout")" "$ts_version" > "$tmp/CONTROL"
 tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime="@${SOURCE_DATE_EPOCH:-0}" \
     -C "$tmp" -cf "$tmp/upgrade.tar" CONTROL boot.img root.squashfs
 # Leave room for the fwtool metadata and signature within the 128 MiB limit.
