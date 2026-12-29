@@ -9,6 +9,21 @@
 | UFI001C_MB_V01 | openstick-ufi001c | 6.12.85 的 SquashFS 已验证普通重启保留配置、LuCI 恢复出厂清除配置。25.12.2 需独立实测。 |
 | UFI003C_MB_V02 | openstick-ufi003 | 25.12.2 ext4 提交 `6e581b7252` 已用 Fastboot 首刷，实机确认可写 ext4、6.12.103 及蜂窝联网。SquashFS 提交 `0a8634a148` 已通过首刷、普通重启、LuCI 恢复出厂和蜂窝联网验收。 |
 
+## SquashFS 首刷与在线升级
+
+同一块板的 SquashFS 制品同时提供两种安装方式。首次迁移或现场恢复使用配套的 `*-squashfs-system.img` 和 `*-squashfs-boot.img`，分别写入 `rootfs` 和 `boot`。日常在线升级通过 LuCI 或 SSH 使用同板的 `*-squashfs-sysupgrade.tar`，选择保留设置。两块板的文件不能互换。首次刷写前必须确认分区布局已匹配。
+
+**从 [A 版 `efd914601a`](https://github.com/rockyli/immortalwrt/commit/efd914601ae908c2f92999426f5db0f4d0a118f4)（`r38533-efd914601a`）起，SquashFS 候选固件支持保留设置和 Tailscale 回连的在线升级流程。** 判断起点要检查设备当前运行的系统。不同分支都可能显示 `25.12-SNAPSHOT`，单看发行版名称或新包文件名无法确定能否升级。
+
+| 设备当前系统 | 迁移或升级路径 |
+| --- | --- |
+| 旧 SquashFS（含 `e3ed7061e8`、`331c4d7dc1`）或同布局 ext4 | 在本地用 Fastboot 迁移一次，重新配置并授权 Tailscale。 |
+| 早期试验版 `39f81c195c` | 仅有早期升级处理器，缺少内置 Tailscale。跳过此版，按首次迁移处理。 |
+| A 版及后续保留 `UFI-SQUASHFS-TS-v1` 处理器的兼容版本 | 先备份并预检目标 tar，再保留设置升级。禁止强刷、跨板或跨文件系统升级。 |
+| 原厂 Android、分区布局不符或无法确认 | 停止操作，先核实布局与适配方案。 |
+
+当前在 `ufi-25.12-sysupgrade` 验证 A → B。两板分别验收后再合入 `ufi-v25.12.2`，届时在此记录首个支持该流程的主线提交。请先在手边验证，单槽设备没有自动回滚。
+
 ## 板级改动
 
 - `target/linux/msm89xx/` 包含设备树、6.12 内核配置、memshare 补丁、内核模块和镜像配方。两板使用 msm8916-thwc-ufi001c 设备树，各自选择匹配的 modem、WCNSS 和 Wi-Fi NV 包。引导参数指定 /dev/mmcblk0p14。
@@ -22,7 +37,7 @@ git diff --stat a0863614715f843cea107748399b46f4e46df4b1 7fe583d96eabe34efdc2f76
 
 ## 构建与更新
 
-向 `ufi-v25.12.2` 推送固件改动会启动 `UFI firmware · 25.12` 工作流，分别构建两块 PCB 的 ext4 和 SquashFS。制品按板型、格式和提交独立归档，包内附 `source.sha`、`SHA256SUMS`、manifest、配置、锁定的 feeds 和验包报告。CI 在镜像副本安装 PSG 依赖前后检查安全组件的版本和已装包数据库。具体维护提交以制品的 `source.sha` 为准。
+向 `ufi-v25.12.2` 或 `ufi-25.12-sysupgrade` 推送固件改动会启动 `UFI firmware · 25.12` 工作流，分别构建两块 PCB 的 ext4 和 SquashFS。制品按板型、格式和提交独立归档，包内附 `source.sha`、`SHA256SUMS`、manifest、配置、锁定的 feeds 和验包报告。CI 在镜像副本安装 PSG 依赖前后检查安全组件的版本和已装包数据库。具体维护提交以制品的 `source.sha` 为准。
 
 `master` 跟踪 ImmortalWrt 官方 `master`，本系列的固件改动在 `ufi-v25.12.2` 上维护。采用下一条大版本时，从选定的官方正式标签建立候选分支，移植板级改动并按标签更新 feeds。构建、启动、USB 管理、Wi-Fi、蜂窝注册和数据通信逐项记录。单臂旁路脚本作为系统启动后的配置阶段独立验收。
 
@@ -45,18 +60,15 @@ git diff --stat a0863614715f843cea107748399b46f4e46df4b1 7fe583d96eabe34efdc2f76
 
 ## SquashFS 远程升级候选
 
-`ufi-25.12-sysupgrade` 基于拨号方案 F，为 `ufi-v25.12.2` 开发同板升级。首次迁移按下节在手边完成，备好同板 Fastboot 恢复镜像和本机备份。先分别在两块板上验证保留设置升级、重启和管理通道，再考虑异地升级。单槽设备在写入中掉电可能需要现场恢复。
-
-| 所在系统 | 可用的更新方式 |
-| --- | --- |
-| 旧 SquashFS、ext4 或其他布局 | 旧 SquashFS 及同布局 ext4 迁移到新版 SquashFS 用同板 Fastboot 镜像。布局不同则停止，先确认恢复路径。 |
-| 已内置 `UFI-SQUASHFS-TS-v1` 处理器 | LuCI 或 SSH 上传同一 PCB 的 `*-squashfs-sysupgrade.tar`。不能上传制品 ZIP、单个 IMG 或 ext4 包。 |
+首次迁移按下节在手边完成，备好同板 Fastboot 恢复镜像和本机备份。在线升级只上传解压出的同板 SquashFS 升级 tar。不能上传制品 ZIP、单个 IMG 或 ext4 包。
 
 1. 从可信构建下载包含 Tailscale 的对应 PCB 制品，核对 `source.sha` 和 `SHA256SUMS`。在设备上确认 `grep -F UFI-SQUASHFS-TS-v1 /rom/lib/upgrade/platform.sh` 有结果。用 `sysupgrade -l` 检查网络、管理员密码文件、Dropbear、HTTPS 等备份范围。运行 `sysupgrade -b /tmp/ufi-backup.tar.gz`，把备份安全拷到设备外。备份含密钥和密码摘要，不要上传到公开位置。
 2. SquashFS 自带 Tailscale 守护进程、CLI、TUN、ip-full 和 ss，不携带任何节点身份。首次迁移后在本机用 PSG 的 Tailscale 引导流程完成授权、管理防火墙和 SSH 监听。先确认普通重启后可从独立 Tailnet 客户端登录 SSH 及 HTTPS。OpenClash、Mihomo 和两个应用面板仍由 PSG 部署。确保 DNS 不依赖这些应用。保留设置只恢复备份内的文件，无法恢复其他应用本身。
 3. LuCI 进入「系统 → 备份/升级」，上传正确的 tar，核对摘要，保留设置。SSH 方式先传到 `/tmp/ufi.tar`，运行 `sha256sum /tmp/ufi.tar` 与制品核对，再运行 `sysupgrade -T /tmp/ufi.tar`。校验返回 0 且已做好恢复准备时，执行 `sysupgrade /tmp/ufi.tar`。不使用强制选项。已部署 PSG 的 Tailnet 设备只接受标准保留配置升级，拒绝清空配置、外部恢复归档和复制整个可写层。
 4. 升级会中断 SSH 和网络。保持供电。重连后检查板型、固件版本、挂载、旧密码或公钥、管理地址、证书指纹、Wi-Fi、拨号和 DNS。首次现场测试可在备份范围内外分别创建无敏感内容的标记，用 `sysupgrade -l` 确认范围。只有在范围内的标记应该保留。再普通重启一次，检查相同项目。不同版本之间应确认新版本号生效。
 5. 检查器要求上传后可用内存至少 48 MiB、无 swap、除可写层外无其他绑定的 loop。配置归档使用标准 gzip，压缩后不超过 16 MiB、解压后不超过 32 MiB，保留设置时应包含 `etc/config/network` 和 `etc/shadow`。可先运行 `( . /lib/upgrade/platform.sh && ufi_sq_backup_ok /tmp/ufi-backup.tar.gz )` 检查归档，返回 0 表示通过。镜像预检本身不执行备份和写入。正式升级在断开会话前还会检查实际生成的备份。
+
+首次跨版本验收以 `efd914601a` 为 A 版。从 B 版起，CI 将完整提交号写入 SquashFS，并核对它与制品中的 `source.sha` 一致。升级后运行 `cat /rom/usr/share/ufi/source.sha`，将结果与目标制品对照。A 版没有这个文件，可用 `grep '^DISTRIB_REVISION=' /rom/etc/openwrt_release` 核对起始版本。
 
 远程模式检查已在线的节点、持久化状态路径、开机服务、独立 DNS 配置和 PSG 管理防火墙。使用默认的 LAN Dropbear 加 PSG 单独监听 Tailnet IPv4 的服务。检查真实归档中的节点状态、管理密钥、监听程序、配置和启动链接。目标包必须具备回连能力，且内置 Tailscale 版本不能低于设备的已装版本。若独立升级过 Tailscale，先检查目标版本。不要把备份恢复到另一台板子。
 

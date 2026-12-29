@@ -27,6 +27,7 @@ simg2img "${system[0]}" "$work/system.raw"
 image_board=$(unsquashfs -cat "$work/system.raw" usr/share/ufi/pcb)
 [[ "$image_board" == "$board" ]] || { echo "Expected $board, found $image_board in SquashFS" >&2; exit 1; }
 unsquashfs -cat "$work/system.raw" usr/share/ufi/layout-v1 | cmp - "$layout"
+unsquashfs -cat "$work/system.raw" usr/share/ufi/source.sha | cmp - "$dest/source.sha"
 python3 - "$work/system.raw" "$layout" <<'PY'
 import os
 import struct

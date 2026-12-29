@@ -85,8 +85,9 @@ jobs:
           fragments=(+ ufi/common.config "ufi/$BOARD.config")
           if [[ "$FS" == squashfs ]]; then
             fragments=(+ "${fragments[@]}" ufi/squashfs.config)
-            mkdir -p env
+            mkdir -p env files/usr/share/ufi
             cp ufi/squashfs.kernel env/kernel-config
+            git rev-parse HEAD > files/usr/share/ufi/source.sha
           fi
           scripts/kconfig.pl "${fragments[@]}" > "$requested"
           cp "$requested" .config
