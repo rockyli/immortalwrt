@@ -1,32 +1,18 @@
 name: UFI firmware · 25.12
 on:
   push:
-    branches: [ufi-v25.12.2, ufi-25.12-sysupgrade]
-    paths-ignore:
-      - .github/workflows/ufi-apk.yml
-  workflow_dispatch:
-    inputs:
-      board:
-        description: PCB
-        type: choice
-        options: [both, UFI001C_MB_V01, UFI003C_MB_V02]
-        default: both
-      filesystem:
-        description: Image filesystem
-        type: choice
-        options: [both, ext4, squashfs]
-        default: both
+    branches: [ufi-25.12-native-b]
 permissions:
   contents: read
 jobs:
   firmware:
-    name: 25.12-SNAPSHOT · ${{ matrix.board }} (${{ matrix.filesystem }})
-    if: github.ref == 'refs/heads/ufi-v25.12.2' || github.ref == 'refs/heads/ufi-25.12-sysupgrade'
+    name: Native B · ${{ matrix.board }} (${{ matrix.filesystem }})
+    if: github.ref == 'refs/heads/ufi-25.12-native-b'
     strategy:
       fail-fast: false
       matrix:
-        board: ${{ fromJSON(inputs.board && inputs.board != 'both' && format('["{0}"]', inputs.board) || '["UFI001C_MB_V01","UFI003C_MB_V02"]') }}
-        filesystem: ${{ fromJSON(inputs.filesystem && inputs.filesystem != 'both' && format('["{0}"]', inputs.filesystem) || '["ext4","squashfs"]') }}
+        board: [UFI003C_MB_V02]
+        filesystem: [squashfs]
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     env:
@@ -37,6 +23,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify same firmware inputs as the mainline baseline
+        run: |
+          set -euo pipefail
+          baseline=970ae5fdf07827dd76eb221cb23c48b2a5599d80
+          test "$(git rev-parse HEAD^)" = "$baseline"
+          test "$(git diff --name-only "$baseline" HEAD)" = .github/workflows/ufi-v25.12.2-build.yml
       - name: Verify ImmortalWrt security baseline and feed lock
         run: |
           set -euo pipefail
