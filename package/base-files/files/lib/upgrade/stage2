@@ -62,6 +62,13 @@ switch_to_ramfs() {
 
 	[ -L "/lib64" ] && ln -s /lib $RAM_ROOT/lib64
 
+	if type platform_check_ramfs >/dev/null 2>&1; then
+		platform_check_ramfs "$RAM_ROOT" "$COMMAND" || {
+			v "Incomplete ramfs, aborting before pivot."
+			exit 1
+		}
+	fi
+
 	supivot $RAM_ROOT /mnt || {
 		v "Failed to switch over to ramfs. Please reboot."
 		exit 1
@@ -131,6 +138,11 @@ kill_remaining() { # [ <signal> [ <loop> ] ]
 		}
 	done
 }
+
+# Some platforms must order modem shutdown after procd stops network services.
+if type platform_stage2_pre_stop >/dev/null 2>&1; then
+	platform_stage2_pre_stop || exit 1
+fi
 
 indicate_upgrade
 

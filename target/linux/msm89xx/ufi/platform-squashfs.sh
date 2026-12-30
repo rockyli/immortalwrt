@@ -202,6 +202,7 @@ platform_check_backup() (
 		return 1
 	}
 	for path in /etc/tailscale/tailscaled.state /etc/config/tailscale /etc/config/network \
+		/etc/config/system /etc/config/wireless \
 		/etc/config/dhcp /etc/config/firewall /etc/config/dropbear /etc/config/uhttpd \
 		/etc/uhttpd.key /etc/uhttpd.crt /etc/shadow /etc/psg-tailnet-dropbear-source \
 		/etc/init.d/psg-tailnet-ssh /usr/libexec/psg-tailnet-dropbear; do
@@ -224,6 +225,212 @@ platform_check_backup() (
 			tar -tzf "$archive" | grep -Fx "etc/rc.d/$link" >/dev/null || return 1
 	done
 	echo 'UFI: Tailnet node state, management keys and PSG SSH service verified.' >&2
+)
+
+# With -s, rmtfs stops the modem when it handles TERM. Defer that TERM until
+# netifd and the other network services have had time to release the modem.
+# Only handle the read-only service shipped by these two SquashFS profiles.
+ufi_mss_state() (
+	local path match=
+	for path in /sys/class/remoteproc/remoteproc*; do
+		[ "$(cat "$path/name" 2>/dev/null)" = 4080000.remoteproc ] || continue
+		[ -z "$match" ] || return 1
+		match="$path"
+	done
+	[ -n "$match" ] && cat "$match/state"
+)
+
+ufi_rmtfs_same() {
+	case "$1" in ''|*[!0-9]*) return 1 ;; esac
+	case "$2" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$1" -gt 1 ] &&
+		[ "$(readlink "/proc/$1/exe")" = /usr/sbin/rmtfs ] &&
+		[ "$(cut -d' ' -f22 "/proc/$1/stat")" = "$2" ]
+}
+
+ufi_rmtfs_stopped() {
+	ufi_rmtfs_same "$1" "$2" && [ "$(cut -d' ' -f3 "/proc/$1/stat")" = T ]
+}
+
+# procd synchronously revalidates the image and waits for services to stop.
+# Keep the watchdog active, allowing for both operations on a slow CPU.
+# upgraded inherits the watchdog fd and resets the timeout to 30 before
+# starting stage2. Verify the driver's value even on a successful ubus call.
+ufi_watchdog_at() {
+	[ "$(cat /sys/class/watchdog/watchdog0/identity)" = 'QCOM PM8916 PON WDT' ] &&
+		[ "$(cat /sys/class/watchdog/watchdog0/state)" = active ] &&
+		[ "$(cat /sys/class/watchdog/watchdog0/timeout)" = "$1" ]
+}
+
+ufi_rmtfs_can_resume() {
+	# SIGTERM (bit 14) pending on either queue means teardown has started.
+	ufi_rmtfs_stopped "$1" "$2" &&
+		[ "$(grep -Ec '^(SigPnd|ShdPnd):[[:space:]]+[[:xdigit:]]*[012389aAbB][[:xdigit:]]{3}$' "/proc/$1/status")" = 2 ]
+}
+
+# The SSH/ubus caller can disappear on a successful handoff. Only the detached
+# timer or stage2 may claim the ticket. Never release on a broken connection.
+ufi_rmtfs_timer() {
+	local dir=/tmp/ufi-rmtfs-handoff n=0
+	: > "$dir/ready" || return 1
+	sleep 45
+	if mv "$dir/armed" "$dir/expired" 2>/dev/null; then
+		# A blocked validator or service_stop_all() may still own PID 1.
+		# Never undo its work while it cannot answer a read-only request.
+		while [ "$(cat /proc/1/comm)" = procd ]; do
+			ubus -t 3 call system watchdog >/dev/null && break
+			n=$((n + 1))
+			[ "$n" -lt 5 ] || return 1
+			sleep 1
+		done
+		if [ "$(cat /proc/1/comm)" = procd ]; then
+			if ufi_rmtfs_can_resume "$1" "$2"; then
+				kill -CONT "$1" || echo 'UFI: rmtfs resume failed.' >&2
+			fi
+			if [ -f "$dir/watchdog" ] && ufi_watchdog_at 60; then
+				ubus -t 3 call system watchdog '{"timeout":30}' >/dev/null &&
+					ufi_watchdog_at 30 || return 1
+			fi
+		fi
+		rm -f "$dir/expired" "$dir/ready" "$dir/watchdog"
+		rmdir "$dir"
+	fi
+}
+
+platform_ubus_upgrade() (
+	local dir=/tmp/ufi-rmtfs-handoff pid born
+	[ -n "$1" ] && [ "$(ufi_mss_state)" = running ] || return 1
+	[ "$(cat /proc/1/comm)" = procd ] && ufi_watchdog_at 30 || return 1
+	pid=$(pidof rmtfs) || return 1
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	born=$(cut -d' ' -f22 "/proc/$pid/stat") || return 1
+	ufi_rmtfs_same "$pid" "$born" &&
+		[ "$(tr '\000' ' ' < "/proc/$pid/cmdline")" = '/usr/sbin/rmtfs -P -r -s ' ] &&
+		grep -Eq '^[0-9]+ \(rmtfs\) [RS] ' "/proc/$pid/stat" || {
+		echo 'UFI: unexpected rmtfs service, refusing handoff.' >&2
+		return 1
+	}
+	umask 077
+	mkdir "$dir" || return 1
+	printf '%s %s\n' "$pid" "$born" > "$dir/armed" || return 1
+	setsid /bin/sh -c '. /lib/upgrade/platform.sh; ufi_rmtfs_timer "$@"' guard "$pid" "$born" </dev/null >/dev/null 2>&1 &
+	sleep 1
+	[ -f "$dir/ready" ] && [ -f "$dir/armed" ] || return 1
+	: > "$dir/watchdog" || return 1
+	ubus -t 3 call system watchdog '{"timeout":60}' >/dev/null &&
+		ufi_watchdog_at 60 && [ -f "$dir/armed" ] &&
+		ufi_rmtfs_same "$pid" "$born" && kill -STOP "$pid" || return 1
+	sleep 1
+	if ! ufi_rmtfs_stopped "$pid" "$born"; then
+		ufi_rmtfs_same "$pid" "$born" && kill -CONT "$pid"
+		return 1
+	fi
+	ubus -t 40 call system sysupgrade "$1"
+)
+
+# Stop the BAM data path while its peer can still process CLOSE.
+# Only touch this platform's primary channel, after procd has handed off.
+ufi_bam_quiesce() (
+	local dev=/sys/class/net/wwan0 flags state n=0
+	[ "$(readlink -f "$dev/device/driver")" = /sys/bus/platform/drivers/bam-dmux ] || return 1
+	[ -z "$(pidof netifd ModemManager)" ] || return 1
+	read -r flags < "$dev/flags" || return 1
+	if [ $((flags & 1)) -ne 0 ]; then
+		ip link set dev wwan0 down || return 1
+	fi
+	while [ "$n" -lt 6 ]; do
+		sleep 1
+		n=$((n + 1))
+		read -r flags < "$dev/flags" && [ $((flags & 1)) -eq 0 ] || return 1
+		read -r state < "$dev/device/power/runtime_status" || return 1
+		[ "$state" = suspended ] && return 0
+	done
+	return 1
+)
+
+# Drop the userspace QMI client while the remote endpoint is still alive.
+# Only the unowned proxy from this image is eligible. Never signal a
+# replacement or continue when a client refuses to release the control port.
+ufi_qmi_quiesce() (
+	local pid born n=0
+	pid=$(pidof qmi-proxy) || return 0
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$pid" -gt 1 ] || return 1
+	born=$(cut -d' ' -f22 "/proc/$pid/stat") || return 1
+	case "$born" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$(readlink "/proc/$pid/exe")" = /usr/libexec/qmi-proxy ] &&
+		[ "$(cut -d' ' -f4 "/proc/$pid/stat")" = 1 ] &&
+		[ "$(cut -d' ' -f22 "/proc/$pid/stat")" = "$born" ] || return 1
+	kill -TERM "$pid" || return 1
+	while [ "$n" -lt 4 ]; do
+		sleep 1
+		n=$((n + 1))
+		[ -d "/proc/$pid" ] && continue
+		[ -z "$(pidof qmi-proxy)" ] && return 0
+		return 1
+	done
+	return 1
+)
+
+platform_stage2_pre_stop() (
+	local dir=/tmp/ufi-rmtfs-handoff pid born
+	# Only stage2 under upgraded may take ownership. The validation in
+	# procd and teardown of network services can overlap the fallback
+	# timer. Win the rename before waiting, or abort without writing.
+	[ "$(cat /proc/1/comm)" = upgraded ] &&
+		[ "$(cut -d' ' -f4 /proc/$$/stat)" = 1 ] &&
+		ufi_watchdog_at 30 &&
+		[ -f "$dir/armed" ] && [ ! -L "$dir/armed" ] &&
+		[ ! -e "$dir/claimed" ] && [ ! -L "$dir/claimed" ] &&
+		[ ! -e "$dir/expired" ] && [ ! -L "$dir/expired" ] &&
+		mv "$dir/armed" "$dir/claimed" || return 1
+	read -r pid born < "$dir/claimed" || return 1
+	ufi_rmtfs_stopped "$pid" "$born" || return 1
+	sleep 4
+	[ "$(ufi_mss_state)" = running ] && ufi_rmtfs_stopped "$pid" "$born" || return 1
+	ufi_bam_quiesce || {
+		echo 'UFI: failed to quiesce BAM data channel. Aborting before write.' >&2
+		return 1
+	}
+	ufi_qmi_quiesce || {
+		echo 'UFI: QMI control process did not exit. Aborting before write.' >&2
+		return 1
+	}
+	[ "$(ufi_mss_state)" = running ] &&
+		ufi_rmtfs_stopped "$pid" "$born" &&
+		kill -CONT "$pid" || return 1
+	# qcom_q6v5_request_stop() can wait five seconds for an ACK. Never
+	# continue on a single offline sample or with a replacement service.
+	local n=0 quiet=0 state live
+	while [ "$n" -lt 15 ]; do
+		sleep 1
+		n=$((n + 1))
+		state=$(ufi_mss_state) || return 1
+		live=$(pidof rmtfs) || live=
+		[ -z "$live" ] || [ "$live" = "$pid" ] || return 1
+		if [ "$state" = offline ] && [ -z "$live" ] && [ ! -d "/proc/$pid" ]; then
+			quiet=$((quiet + 1))
+			[ "$quiet" -ge 2 ] && [ "$n" -ge 4 ] && return 0
+		else
+			quiet=0
+		fi
+	done
+	echo 'UFI: modem did not shut down cleanly. Aborting before write.' >&2
+	return 1
+)
+
+# Abort if the in-memory copy is missing, stale or cannot start.
+# The generic upgrade fallback is not valid for the UFI p12/p14 layout.
+platform_check_ramfs() (
+	local root="$1" file sum
+	[ "$root" = /tmp/root ] && [ "$2" = /lib/upgrade/do_stage2 ] || return 1
+	[ -x "$root/lib/upgrade/do_stage2" ] && [ -x "$root/bin/busybox" ] || return 1
+	for file in lib/upgrade/do_stage2 lib/upgrade/platform.sh lib/upgrade/common.sh \
+		lib/functions.sh usr/share/ufi/pcb usr/share/ufi/layout-v1; do
+		[ -s "$root/$file" ] && [ ! -L "$root/$file" ] || return 1
+		sum=$(sha256sum < "/$file") || return 1
+		[ "$sum" = "$(sha256sum < "$root/$file")" ] || return 1
+	done
 )
 
 platform_pre_upgrade() {

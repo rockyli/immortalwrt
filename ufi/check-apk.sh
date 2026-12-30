@@ -35,6 +35,16 @@ case "$filesystem" in
         cmp "$root/lib/upgrade/keep.d/ufi-management" target/linux/msm89xx/ufi/keep-management
         grep -Fq 'platform_check_backup "${CONF_TAR}" "$IMAGE" || exit 1' "$root/sbin/sysupgrade"
         cat target/linux/msm89xx/ufi/platform-{common,squashfs}.sh | cmp - "$root/lib/upgrade/platform.sh"
+        for file in sbin/sysupgrade lib/upgrade/stage2 lib/upgrade/do_stage2; do
+            test -x "$root/$file"
+            cmp "package/base-files/files/$file" "$root/$file"
+        done
+        grep -Fq 'PROG=/usr/sbin/rmtfs' "$root/etc/init.d/rmtfs"
+        grep -Fq 'procd_set_param command $PROG -P -r -s' "$root/etc/init.d/rmtfs"
+        for cmd in ip setsid pidof readlink cut tr grep mv sleep; do
+            find "$root/bin" "$root/sbin" "$root/usr/bin" "$root/usr/sbin" -name "$cmd" -print -quit | grep -q .
+        done
+        bash ufi/check-rmtfs-handoff.sh "$root/lib/upgrade/platform.sh"
         ;;
     *) echo "Unsupported filesystem: $filesystem" >&2; exit 1 ;;
 esac
@@ -115,7 +125,9 @@ if [[ "$filesystem" == squashfs ]]; then
     packages=("$dest"/*-openstick-"$profile"-squashfs-sysupgrade.tar)
     [[ ${#packages[@]} == 1 ]]
     sudo cp "${packages[0]}" "$root/tmp/upgrade.tar"
-    guest /bin/busybox ash -n /lib/upgrade/platform.sh
+    for script in /lib/upgrade/platform.sh /lib/upgrade/stage2 /lib/upgrade/do_stage2 /sbin/sysupgrade; do
+        guest /bin/busybox ash -n "$script"
+    done
     guest /usr/bin/fwtool -q -i /tmp/upgrade.meta /tmp/upgrade.tar
     [[ $(guest /bin/busybox tar -tf /tmp/upgrade.tar) == $'CONTROL\nboot.img\nroot.squashfs' ]]
     [[ $(guest /bin/busybox tar -tvf /tmp/upgrade.tar | grep -c '^-') == 3 ]]

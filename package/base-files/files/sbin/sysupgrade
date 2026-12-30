@@ -454,5 +454,10 @@ else
 	[ $USE_CURR_PART -eq 1 ] && json_add_boolean use_curr_part 1
 	json_close_object
 
-	ubus call system sysupgrade "$(json_dump)"
+	request="$(json_dump)" || exit 1
+	if type platform_ubus_upgrade >/dev/null 2>&1; then
+		platform_ubus_upgrade "$request"
+	else
+		ubus call system sysupgrade "$request"
+	fi
 fi
