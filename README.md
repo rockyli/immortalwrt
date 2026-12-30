@@ -2,7 +2,7 @@
 
 # Project ImmortalWrt
 
-> **UFI001C_MB_V01 / UFI003C_MB_V02**　请先读 [UFI 首刷与在线升级说明](ufi/README.md#squashfs-首刷与在线升级)。本分支 UFI 默认管理地址为 `192.168.4.1`。支持保留设置和 Tailscale 回连的 SquashFS 升级测试从 `efd914601a` 开始。旧版需先在本地用 Fastboot 迁移。
+> **UFI001C_MB_V01 / UFI003C_MB_V02**　请先读 [UFI 首刷与在线升级说明](ufi/README.md#squashfs-首刷与在线升级)。管理地址默认为 `192.168.4.1`。UFI003C 已通过临时加载修复程序的 SSH 保留设置升级与重启验收。旧版请用同板 Fastboot 镜像迁移。UFI001C 和 LuCI 上传流程仍待独立实测。
 
 ImmortalWrt is a fork of [OpenWrt](https://openwrt.org), with more packages ported, more devices supported, default optimized profiles and localization modifications for mainland China users.<br/>
 Compared to upstream, we allow to use (non-upstreamable) modifications/hacks to provide better feature/performance/support.

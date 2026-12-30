@@ -11,18 +11,23 @@
 
 ## SquashFS 首刷与在线升级
 
-同一块板的 SquashFS 制品同时提供两种安装方式。首次迁移或现场恢复使用配套的 `*-squashfs-system.img` 和 `*-squashfs-boot.img`，分别写入 `rootfs` 和 `boot`。日常在线升级通过 LuCI 或 SSH 使用同板的 `*-squashfs-sysupgrade.tar`，选择保留设置。两块板的文件不能互换。首次刷写前必须确认分区布局已匹配。
+同一块板的 SquashFS 制品包含两种格式。首次迁移或现场恢复使用配套的 `*-squashfs-system.img` 和 `*-squashfs-boot.img`，分别写入 `rootfs` 和 `boot`。在线升级使用同板的 `*-squashfs-sysupgrade.tar`，选择保留设置。两块板的文件不能互换。首次刷写前必须确认分区布局已匹配。
 
-**从 [A 版 `efd914601a`](https://github.com/rockyli/immortalwrt/commit/efd914601ae908c2f92999426f5db0f4d0a118f4)（`r38533-efd914601a`）起，SquashFS 候选固件支持保留设置和 Tailscale 回连的在线升级流程。** 判断起点要检查设备当前运行的系统。不同分支都可能显示 `25.12-SNAPSHOT`，单看发行版名称或新包文件名无法确定能否升级。
+**在线升级取决于设备当前运行的升级程序。** `25.12-SNAPSHOT`、`UFI-SQUASHFS-TS-v1`、目标包名和预检通过均不足以证明设备可以远程升级。只有在对应板型完成跨版本实机验收并核对起始版本后，才能将该组合用于无人值守设备。
 
 | 设备当前系统 | 迁移或升级路径 |
 | --- | --- |
 | 旧 SquashFS（含 `e3ed7061e8`、`331c4d7dc1`）或同布局 ext4 | 在本地用 Fastboot 迁移一次，重新配置并授权 Tailscale。 |
 | 早期试验版 `39f81c195c` | 仅有早期升级处理器，缺少内置 Tailscale。跳过此版，按首次迁移处理。 |
-| A 版及后续保留 `UFI-SQUASHFS-TS-v1` 处理器的兼容版本 | 先备份并预检目标 tar，再保留设置升级。禁止强刷、跨板或跨文件系统升级。 |
+| [A 版 `efd914601a`](https://github.com/rockyli/immortalwrt/commit/efd914601ae908c2f92999426f5db0f4d0a118f4) 和 [B 版 `fe24cd83e2`](https://github.com/rockyli/immortalwrt/commit/fe24cd83e24b788776b85a219c40123ca15c163e) | 均内置 Tailscale，仍使用旧升级程序。现场用 Fastboot 迁移到含修复的版本，不要强制升级。 |
+| 含[升级修复 `cfc3fba570`](https://github.com/rockyli/immortalwrt/commit/cfc3fba570e90cc69ccd01f62eba7373e249d885) 的 `ufi-v25.12.2` SquashFS | 从这个提交起内置修复程序。核对制品和运行版本后，用同板的后续 tar 进行现场保留设置验收。 |
 | 原厂 Android、分区布局不符或无法确认 | 停止操作，先核实布局与适配方案。 |
 
-当前在 `ufi-25.12-sysupgrade` 验证 A → B。两板分别验收后再合入 `ufi-v25.12.2`，届时在此记录首个支持该流程的主线提交。请先在手边验证，单槽设备没有自动回滚。
+**实测范围**　UFI003C 在 A 版临时挂载了上述提交的 `sysupgrade`、`stage2` 和 `platform.sh`，经 SSH 保留设置升级到 B。两段镜像回读摘要和 ROM 提交号均与 B 一致。升级后的首次启动和随后一次普通重启都能自动拨通蜂窝网络，原 Tailscale 节点、SSH 主机密钥、LuCI 证书和 12 项管理文件摘要均保持一致。临时挂载已随重启消失，B 自带的升级程序仍是旧版。
+
+在设备上用 `cat /rom/usr/share/ufi/source.sha` 核对完整提交号，确认该提交包含上述修复。在源码仓库中可用 `git merge-base --is-ancestor cfc3fba570 <设备提交号>` 检查提交关系，返回 0 表示包含。若设备缺少提交号，或已自行替换升级脚本，先在现场核实。单看新包的提交号不能判断当前系统能否安全发起升级。
+
+下一轮需要用内置修复的成品作起点，分别测试 UFI003C 和 UFI001C。UFI001C 目前仅完成离线升级回归。LuCI 上传、确认和升级全流程仍待实测。两块板均为单槽布局，写入中断时没有自动回滚。先在具备现场恢复条件的环境验收。
 
 ## 板级改动
 
@@ -58,11 +63,11 @@ git diff --stat a0863614715f843cea107748399b46f4e46df4b1 7fe583d96eabe34efdc2f76
 
 使用 ImmortalWrt 25.12-SNAPSHOT 的 aarch64_generic 通用软件源，并按构建产物中的 apk-compatibility.txt 核对签名及示例依赖求解。官方没有该 MSM8916 target 的内核包仓库。更新里程碑时逐项核对用户态库 ABI。带 kmod 依赖的包需配套同次 CI 的模块；当前制品不发布完整私有 APK 仓库。
 
-## SquashFS 远程升级候选
+## SquashFS 远程升级验收
 
-首次迁移按下节在手边完成，备好同板 Fastboot 恢复镜像和本机备份。在线升级只上传解压出的同板 SquashFS 升级 tar。不能上传制品 ZIP、单个 IMG 或 ext4 包。
+以下步骤仅供有现场恢复条件的测试使用。首次迁移按下节在手边完成，备好同板 Fastboot 恢复镜像和本机备份。在线升级只上传解压出的同板 SquashFS 升级 tar。不能上传制品 ZIP、单个 IMG 或 ext4 包。
 
-1. 从可信构建下载包含 Tailscale 的对应 PCB 制品，核对 `source.sha` 和 `SHA256SUMS`。在设备上确认 `grep -F UFI-SQUASHFS-TS-v1 /rom/lib/upgrade/platform.sh` 有结果。用 `sysupgrade -l` 检查网络、管理员密码文件、Dropbear、HTTPS 等备份范围。运行 `sysupgrade -b /tmp/ufi-backup.tar.gz`，把备份安全拷到设备外。备份含密钥和密码摘要，不要上传到公开位置。
+1. 从可信构建下载包含 Tailscale 的对应 PCB 制品，核对 `source.sha` 和 `SHA256SUMS`。先在具备现场恢复条件的设备上测试，核对当前系统与目标版本、PCB 和实际分区。用 `sysupgrade -l` 检查网络、管理员密码文件、Dropbear、HTTPS 等备份范围。运行 `sysupgrade -b /tmp/ufi-backup.tar.gz`，把备份安全拷到设备外。备份含密钥和密码摘要，不要上传到公开位置。
 2. SquashFS 自带 Tailscale 守护进程、CLI、TUN、ip-full 和 ss，不携带任何节点身份。首次迁移后在本机用 PSG 的 Tailscale 引导流程完成授权、管理防火墙和 SSH 监听。先确认普通重启后可从独立 Tailnet 客户端登录 SSH 及 HTTPS。OpenClash、Mihomo 和两个应用面板仍由 PSG 部署。确保 DNS 不依赖这些应用。保留设置只恢复备份内的文件，无法恢复其他应用本身。
 3. LuCI 进入「系统 → 备份/升级」，上传正确的 tar，核对摘要，保留设置。SSH 方式先传到 `/tmp/ufi.tar`，运行 `sha256sum /tmp/ufi.tar` 与制品核对，再运行 `sysupgrade -T /tmp/ufi.tar`。校验返回 0 且已做好恢复准备时，执行 `sysupgrade /tmp/ufi.tar`。不使用强制选项。已部署 PSG 的 Tailnet 设备只接受标准保留配置升级，拒绝清空配置、外部恢复归档和复制整个可写层。
 4. 升级会中断 SSH 和网络。保持供电。重连后检查板型、固件版本、挂载、旧密码或公钥、管理地址、证书指纹、Wi-Fi、拨号和 DNS。首次现场测试可在备份范围内外分别创建无敏感内容的标记，用 `sysupgrade -l` 确认范围。只有在范围内的标记应该保留。再普通重启一次，检查相同项目。不同版本之间应确认新版本号生效。
