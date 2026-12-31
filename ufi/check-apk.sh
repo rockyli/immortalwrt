@@ -51,10 +51,16 @@ esac
 [[ $(cat "$root/usr/share/ufi/pcb") == "$board" ]]
 
 check_regmon() {
-    local script=lib/netifd/proto/modemmanager.sh
-    test -x "$root/$script"
-    cmp "feeds/openstick/net/modemmanager/files/$script" "$root/$script"
-    echo "$board $filesystem: UFI-F modem script matches the tested feed ($1)"
+    local pkg=modemmanager version file
+    version=$(manifest_version "$pkg")
+    [[ $version == 1.24.0-r10 ]] || { echo "$board: unexpected $pkg $version" >&2; return 1; }
+    check_installed "$pkg" "$version" ""
+    for file in lib/netifd/proto/modemmanager.sh usr/share/ModemManager/modemmanager.common; do
+        [[ -f $root/$file && ! -L $root/$file ]] || { echo "$board: invalid $file ($1)" >&2; return 1; }
+        cmp "feeds/openstick/net/$pkg/files/$file" "$root/$file" || return 1
+    done
+    test -x "$root/lib/netifd/proto/modemmanager.sh"
+    echo "$board $filesystem: $pkg $version matches tested registration and attach helpers ($1)"
 }
 
 check_at1() {

@@ -48,14 +48,16 @@ git diff --stat a0863614715f843cea107748399b46f4e46df4b1 7fe583d96eabe34efdc2f76
 
 ## 蜂窝初始化与自动拨号
 
-两块板的 ext4 和 SquashFS 共用初始化修复及拨号方案 F。同步锁定的 feeds 后，在安装软件包前对 `feeds/openstick` 依次应用 `ufi/openstick-at1.patch` 和 `ufi/openstick-regmon.patch`。SquashFS 另加 `ufi/openstick-squashfs.patch`。
+两块板的 ext4 和 SquashFS 共用初始化修复及拨号方案 F。自本分支的 `modemmanager 1.24.0-r10` 起，F 增加实验 D 的分组附着重试，启动时序不变。同步锁定的 feeds 后，在安装软件包前对 `feeds/openstick` 依次应用 `ufi/openstick-at1.patch` 和 `ufi/openstick-regmon.patch`。SquashFS 另加 `ufi/openstick-squashfs.patch`。
 
 UFI001C 上曾在基带复位后出现 `NO_DEVICE`。AT 端口短暂消失时，旧初始化脚本向 `/dev/wwan0at1` 重定向写入 `AT+CPMS`，创建了同名普通文件，阻挡字符设备重新出现。恢复字符设备并重启 ModemManager 后，实机恢复拨号。两板共用的 `qmi-modem-410-init` 从 `1.1-r6` 起取消这次写入，沿用调制解调器的短信存储选择，保留原有等待时间。基带首次复位的原因仍待确认。
 
-CI 用 `ufi/test-at1.sh` 模拟 AT1 缺失、中途消失、正常就绪和 QMI 超时。拨号脚本沿用 UFI003C 方案 F 的 SHA-256 和注册延迟、停止条件测试。CI 在成品镜像和安装 PSG 依赖后的副本中核对初始化包版本、开机链接、初始化脚本和拨号脚本。升级后在实机用 `test -c /dev/wwan0at1` 检查节点类型，用 `mmcli -L` 确认能枚举调制解调器，再验收拨号和管理通道回连。
+CI 用 `ufi/test-at1.sh` 模拟 AT1 缺失、中途消失、正常就绪和 QMI 超时。`ufi/test-regmon.sh` 回放注册和附着失败、日志过滤、状态抖动与停止条件。CI 校验补丁前后的脚本摘要，在成品镜像和安装 PSG 依赖后的副本中核对包版本、初始化脚本、开机链接、拨号脚本和状态解析函数。升级后在实机用 `test -c /dev/wwan0at1` 检查节点类型，用 `mmcli -L` 确认能枚举调制解调器，再验收拨号和管理通道回连。
 
-- F 适用于设备为 `qcom-soc` 且未启用 `force_connection` 的 `modem` 接口。沿用原连接参数和自动连接开关。第一次直接调用 `simple-connect`，仅在 `MobileEquipment.NetworkTimeout` 后最多等 5 秒再试一次。
-- 两次超时后由同一个 netifd 进程每 10 秒查询一次注册状态。等待期间接口保持 pending，搜网时不反复拨号。确认已注册到本地网络或允许的漫游网络后再拨。第三次超时且注册一直未变时冷却 60 秒。每次接口启动最多拨四次，等待注册本身不设时限。
+- F 适用于设备为 `qcom-soc` 且未启用 `force_connection` 的 `modem` 接口。沿用原连接参数和自动连接开关。第一次直接调用 `simple-connect`，所有路径合计每轮最多拨四次。
+- 首拨遇到 `MobileEquipment.NetworkTimeout` 时最多等 5 秒再试。第二或第三次拨号遇到该超时，由同一个 netifd 进程每 10 秒查询一次注册状态，接口保持 pending，等待注册本身不设时限。确认已注册到本地网络或允许的漫游网络后再拨。第三次超时且注册一直未变时冷却 60 秒。
+- D 只匹配本次 `LC_ALL=C mmcli` 返回的完整 `Core.Failed` 分组附着错误，须同时包含 `Couldn't set packet service state` 和 QMI 错误 3 `Internal`。脚本不读取系统日志。其他 `Core.Failed`、额外输出或格式变化均不触发重试。升级 ModemManager 时须重新核对返回格式。
+- 匹配后每 3 秒采样一次，单次等待窗口 60 秒。原调制解调器和 SIM 上连续两次采到 `registered`、同一允许的注册状态（`home` 或允许的 `roaming`）和 `attached`，且接口仍在等待连接，才补拨。每轮最多补拨两次。日志中可依次查找 `D matched=attach-internal`、`D attach-ready` 和下一次 `simple-connect`。窗口结束后不再发起此次补拨。
 - 停用接口、关闭自动连接、已存在数据连接、SIM 不可用、注册被拒绝或持续无法读取状态时停止重试。恢复过程不循环禁用和启用 Modem。
 - 每块板独立冷启动验收。用 `logread | grep 'UFI-F:'` 核对尝试次数和开机秒数，用 `ubus call network.interface.modem status` 确认 `up=true` 和 `wwan0`，再验证绑定该接口的连通性和 DNS。若前两次都超时，应先看到 `monitor begin`，注册后出现 `monitor ready` 及下一次拨号。首次或第二次成功时不会进入监控。无需安装旧版实验脚本。
 

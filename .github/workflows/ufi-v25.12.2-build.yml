@@ -62,7 +62,7 @@ jobs:
           truncate -s 4096 "$RUNNER_TEMP/kernel-test"
           mkbootimg --kernel "$RUNNER_TEMP/kernel-test" --ramdisk /dev/null -o "$RUNNER_TEMP/boot-test.img"
           img2simg "$RUNNER_TEMP/kernel-test" "$RUNNER_TEMP/sparse-test.img"
-      - name: Patch OpenStick and test AT1 hotplug and UFI-F registration recovery
+      - name: Patch OpenStick and test AT1, registration and packet attach recovery
         run: |
           set -euo pipefail
           cp ufi/feeds.conf feeds.conf
@@ -75,7 +75,10 @@ jobs:
           proto="$mm/lib/netifd/proto/modemmanager.sh"
           echo "0e87f80fda6783c25e7dfc14b866da3f242a78d18fb9d10033bc1e2c30f611f5  $proto" | sha256sum -c -
           git -C feeds/openstick apply "$GITHUB_WORKSPACE/ufi/openstick-regmon.patch"
-          echo "e3b4078ee90f519ab0cff092976e15c2f7bf7e033cc05eef2d546934e6953dcb  $proto" | sha256sum -c -
+          # The attach classifier is specific to the C-locale mmcli reply in this release.
+          grep -Fx 'PKG_VERSION:=1.24.0' "$mm/../Makefile"
+          grep -Fx 'PKG_RELEASE:=10' "$mm/../Makefile"
+          echo "a5e4247c1eef7e8b1191e2ab2680cc0b62158d76039b0b7cef98aa533363c17c  $proto" | sha256sum -c -
           sh -n "$proto"
           sh ufi/test-regmon.sh "$proto" "$mm/usr/share/ModemManager/modemmanager.common"
           if [[ "$FS" == squashfs ]]; then

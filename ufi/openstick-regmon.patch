@@ -1,15 +1,22 @@
+diff --git a/net/modemmanager/Makefile b/net/modemmanager/Makefile
+--- a/net/modemmanager/Makefile
++++ b/net/modemmanager/Makefile
+@@ -11,3 +11,3 @@
+ PKG_VERSION:=1.24.0
+-PKG_RELEASE:=9
++PKG_RELEASE:=10
+ 
 diff --git a/net/modemmanager/files/lib/netifd/proto/modemmanager.sh b/net/modemmanager/files/lib/netifd/proto/modemmanager.sh
 --- a/net/modemmanager/files/lib/netifd/proto/modemmanager.sh
 +++ b/net/modemmanager/files/lib/netifd/proto/modemmanager.sh
-@@ -568,8 +568,133 @@
-         fi
+@@ -569,6 +569,198 @@
          return 1
      }
-+}
+ }
 +ufi_f_log() {
 +    echo "UFI-F: $* uptime=$(cut -d. -f1 /proc/uptime)s"
- }
- 
++}
++
 +# This is the foreground netifd setup process. No detached task and no recursive ifup.
 +# Recheck ownership after sleeps and immediately before each retry.
 +ufi_f_pending() {
@@ -108,13 +115,70 @@ diff --git a/net/modemmanager/files/lib/netifd/proto/modemmanager.sh b/net/modem
 +    done
 +}
 +
++# ModemManager 1.24.0 maps QMI Internal to the generic Core.Failed.
++# Use only this LC_ALL=C mmcli reply. The daemon's log level and sink may vary.
++ufi_f_attach_error() {
++    local dbus="GDBus.Error:org.freedesktop.ModemManager1.Error.Core.Failed"
++    local detail="Couldn't set packet service state: QMI protocol error (3): 'Internal'"
++    [ "$1" = "error: couldn't connect the modem: '$dbus: QMI protocol error: $detail'" ]
++}
++
++# A reset can leave the modem briefly registered for emergency calls only.
++# Require two consecutive attached samples on the original modem and SIM.
++ufi_f_wait_attached() {
++    local dev="$1" roaming="$2" obj="$3" original_sim="$4" next="$5"
++    local status state sim lock reg ps count now start deadline last=""
++    case "$obj" in /org/freedesktop/ModemManager1/Modem/?*) ;; *) return 1 ;; esac
++    case "$original_sim" in /org/freedesktop/ModemManager1/SIM/?*) ;; *) return 1 ;; esac
++    start=$(cut -d. -f1 /proc/uptime)
++    deadline=$((start + 60))
++    ufi_f_log "D attach-wait next=$next limit=60s"
++    while [ "$(( $(cut -d. -f1 /proc/uptime) + 3 ))" -le "$deadline" ]; do
++        sleep 3 || return 1
++        ufi_f_pending || { ufi_f_log "D stop reason=interface-not-pending"; return 1; }
++        status=$(LC_ALL=C mmcli --modem="$dev" --timeout 4 --output-keyvalue 2>/dev/null) ||
++            { ufi_f_log "D stop reason=status-unavailable"; return 1; }
++        [ "$(modemmanager_get_field "$status" modem.dbus-path)" = "$obj" ] ||
++            { ufi_f_log "D stop reason=modem-changed"; return 1; }
++        sim=$(modemmanager_get_field "$status" modem.generic.sim)
++        [ "$sim" = "$original_sim" ] || { ufi_f_log "D stop reason=sim-changed"; return 1; }
++        lock=$(modemmanager_get_field "$status" modem.generic.unlock-required)
++        case "$lock" in ""|none|sim-pin2|sim-puk2) ;; *) ufi_f_log "D stop reason=sim-lock"; return 1 ;; esac
++        count=$(modemmanager_get_field "$status" modem.generic.bearers.length)
++        case "$count" in ""|0) ;; *) ufi_f_log "D stop reason=bearer-present"; return 1 ;; esac
++        case "$status" in *modem.generic.bearers.value*) ufi_f_log "D stop reason=bearer-present"; return 1 ;; esac
++        state=$(modemmanager_get_field "$status" modem.generic.state)
++        reg=$(modemmanager_get_field "$status" modem.3gpp.registration-state)
++        ps=$(modemmanager_get_field "$status" modem.3gpp.packet-service-state)
++        case "$state" in registered|searching|enabled) ;; *) ufi_f_log "D stop reason=modem-state"; return 1 ;; esac
++        case "$reg" in
++            home|idle|searching|registering|emergency-only|unknown|"") ;;
++            roaming) [ "$roaming" = yes ] || { ufi_f_log "D stop reason=roaming-disabled"; return 1; } ;;
++            *) ufi_f_log "D stop reason=registration"; return 1 ;;
++        esac
++        now=$(cut -d. -f1 /proc/uptime)
++        [ "$now" -le "$deadline" ] || break
++        case "$state/$reg/$ps" in
++            registered/home/attached|registered/roaming/attached)
++                if [ "$last" = "$reg" ]; then
++                    ufi_f_pending || { ufi_f_log "D stop reason=interface-not-pending"; return 1; }
++                    now=$(cut -d. -f1 /proc/uptime)
++                    [ "$now" -le "$deadline" ] || break
++                    ufi_f_log "D attach-ready next=$next reg=$reg waited=$((now-start))s"
++                    return 0
++                fi
++                last=$reg ;;
++            *) last="" ;;
++        esac
++    done
++    ufi_f_log "D stop reason=attach-wait-limit"
++    return 1
++}
++
 +ufi_f_connect() {
-+    local dev="$1" args="$2" roaming="$3" attempt=1 result err
++    local dev="$1" args="$2" roaming="$3" obj="$4" initial="$5" attempt=1 result err
++    local attached_retries=0 original_sim
 +    while [ "$attempt" -le 4 ]; do
-+        if [ "$attempt" -gt 1 ]; then
-+            ufi_f_wait "$dev" "$roaming" "$attempt" || return 1
-+            ufi_f_pending || { ufi_f_log "stop reason=interface-not-pending"; return 1; }
-+        fi
 +        ufi_f_log "attempt=$attempt/4 simple-connect start"
 +        if result=$(LC_ALL=C mmcli --modem="$dev" --timeout 120 --simple-connect="$args" 2>&1); then
 +            ufi_f_log "attempt=$attempt/4 simple-connect OK"
@@ -122,20 +186,29 @@ diff --git a/net/modemmanager/files/lib/netifd/proto/modemmanager.sh b/net/modem
 +        fi
 +        err=$(printf '%s\n' "$result" | sed -n 's/^.*org\.freedesktop\.ModemManager1\.Error\.\([A-Za-z0-9_.]*\):.*/\1/p' | head -n 1)
 +        ufi_f_log "attempt=$attempt/4 simple-connect failed error=${err:-unclassified}"
-+        if [ "$err" != MobileEquipment.NetworkTimeout ]; then
++        [ "$attempt" -lt 4 ] || break
++        attempt=$((attempt + 1))
++        if [ "$err" = MobileEquipment.NetworkTimeout ]; then
++            ufi_f_wait "$dev" "$roaming" "$attempt" || return 1
++            ufi_f_pending || { ufi_f_log "stop reason=interface-not-pending"; return 1; }
++        elif [ "$err" = Core.Failed ] && ufi_f_attach_error "$result"; then
++            [ "$attached_retries" -lt 2 ] || { ufi_f_log "D stop reason=attach-retry-limit"; return 1; }
++            attached_retries=$((attached_retries + 1))
++            ufi_f_log "D matched=attach-internal retry=$attached_retries/2"
++            original_sim=$(modemmanager_get_field "$initial" modem.generic.sim)
++            ufi_f_wait_attached "$dev" "$roaming" "$obj" "$original_sim" "$attempt" || return 1
++        else
 +            ufi_f_log "stop reason=not-registration-timeout"
 +            return 1
 +        fi
-+        attempt=$((attempt + 1))
 +    done
 +    ufi_f_log "stop reason=retry-limit"
 +    return 1
 +}
-+
+ 
  proto_modemmanager_setup() {
  	local interface="$1"
- 	logger -t modemmanager "DEBUG setup called for interface=${interface}"
-@@ -701,6 +826,10 @@
+@@ -701,6 +893,10 @@
  		[ "$?" -ne "0" ] && return 1
  	fi
  
@@ -146,7 +219,7 @@ diff --git a/net/modemmanager/files/lib/netifd/proto/modemmanager.sh b/net/modem
  	# PLMN 注册（静默模式，失败不报错，由后续轮询确认注册结果）
      if [ -z "${plmn}" ]; then
          modemmanager_set_plmn "$device" "$interface" "" "$force_connection" 1 || true
-@@ -729,18 +858,18 @@
+@@ -729,18 +925,18 @@
          wait_reg=$((wait_reg + 5))
      done
  
@@ -167,12 +240,12 @@ diff --git a/net/modemmanager/files/lib/netifd/proto/modemmanager.sh b/net/modem
  
  	# setup allow-roaming parameter
  	if [ -n "${allow_roaming}" ] && [ "${allow_roaming}" -eq 0 ];then
-@@ -764,6 +893,13 @@
+@@ -764,6 +960,13 @@
  	append_param "${username:+user=${username}}"
  	append_param "${password:+password=${password}}"
  
 +    if [ "$ufi_f_active" = 1 ]; then
-+        ufi_f_connect "$device" "$connectargs" "$allow_roaming" || {
++        ufi_f_connect "$device" "$connectargs" "$allow_roaming" "$modempath" "$modemstatus" || {
 +            proto_notify_error "$interface" MM_CONNECT_FAILED
 +            proto_block_restart "$interface"
 +            return 1
@@ -181,7 +254,7 @@ diff --git a/net/modemmanager/files/lib/netifd/proto/modemmanager.sh b/net/modem
  	mmcli --modem="${device}" --timeout 120 --simple-connect="${connectargs}" || {
  		if [ -n "${force_connection}" ] && [ "${force_connection}" -eq 1 ]; then
  			echo "Connection failed -> attempting restart"
-@@ -774,6 +910,7 @@
+@@ -774,6 +977,7 @@
  		fi
  		return 1
  	}
