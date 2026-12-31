@@ -6,7 +6,7 @@
 
 | PCB | profile | 镜像状态依据 |
 | --- | --- | --- |
-| UFI001C_MB_V01 | openstick-ufi001c | 6.12.85 的 SquashFS 已验证普通重启保留配置、LuCI 恢复出厂清除配置。25.12.2 需独立实测。 |
+| UFI001C_MB_V01 | openstick-ufi001c | 6.12.85 的 SquashFS 已验证普通重启保留配置、LuCI 恢复出厂清除配置。25.12-SNAPSHOT `970ae5fdf0` 已用 Fastboot 首刷，遇到下述 AT1 占用问题。保留设置在线升级待实测。 |
 | UFI003C_MB_V02 | openstick-ufi003 | 25.12.2 ext4 提交 `6e581b7252` 已用 Fastboot 首刷，实机确认可写 ext4、6.12.103 及蜂窝联网。SquashFS 提交 `0a8634a148` 已通过首刷、普通重启、LuCI 恢复出厂和蜂窝联网验收。 |
 
 ## SquashFS 首刷与在线升级
@@ -46,9 +46,13 @@ git diff --stat a0863614715f843cea107748399b46f4e46df4b1 7fe583d96eabe34efdc2f76
 
 `master` 跟踪 ImmortalWrt 官方 `master`，本系列的固件改动在 `ufi-v25.12.2` 上维护。采用下一条大版本时，从选定的官方正式标签建立候选分支，移植板级改动并按标签更新 feeds。构建、启动、USB 管理、Wi-Fi、蜂窝注册和数据通信逐项记录。单臂旁路脚本作为系统启动后的配置阶段独立验收。
 
-## 蜂窝自动拨号
+## 蜂窝初始化与自动拨号
 
-`ufi-25.12-regmon` 用两块板的 ext4 和 SquashFS 分别验证方案 F。同步锁定的 feeds 后，在安装软件包前对 `feeds/openstick` 应用 `ufi/openstick-regmon.patch`。SquashFS 另加 `ufi/openstick-squashfs.patch`。CI 对照 UFI003C 实验脚本的 SHA-256，离线模拟注册延迟和停止条件，再比对成品镜像及安装 PSG 依赖后的拨号脚本。
+两块板的 ext4 和 SquashFS 共用初始化修复及拨号方案 F。同步锁定的 feeds 后，在安装软件包前对 `feeds/openstick` 依次应用 `ufi/openstick-at1.patch` 和 `ufi/openstick-regmon.patch`。SquashFS 另加 `ufi/openstick-squashfs.patch`。
+
+UFI001C 上曾在基带复位后出现 `NO_DEVICE`。AT 端口短暂消失时，旧初始化脚本向 `/dev/wwan0at1` 重定向写入 `AT+CPMS`，创建了同名普通文件，阻挡字符设备重新出现。恢复字符设备并重启 ModemManager 后，实机恢复拨号。两板共用的 `qmi-modem-410-init` 从 `1.1-r6` 起取消这次写入，沿用调制解调器的短信存储选择，保留原有等待时间。基带首次复位的原因仍待确认。
+
+CI 用 `ufi/test-at1.sh` 模拟 AT1 缺失、中途消失、正常就绪和 QMI 超时。拨号脚本沿用 UFI003C 方案 F 的 SHA-256 和注册延迟、停止条件测试。CI 在成品镜像和安装 PSG 依赖后的副本中核对初始化包版本、开机链接、初始化脚本和拨号脚本。升级后在实机用 `test -c /dev/wwan0at1` 检查节点类型，用 `mmcli -L` 确认能枚举调制解调器，再验收拨号和管理通道回连。
 
 - F 适用于设备为 `qcom-soc` 且未启用 `force_connection` 的 `modem` 接口。沿用原连接参数和自动连接开关。第一次直接调用 `simple-connect`，仅在 `MobileEquipment.NetworkTimeout` 后最多等 5 秒再试一次。
 - 两次超时后由同一个 netifd 进程每 10 秒查询一次注册状态。等待期间接口保持 pending，搜网时不反复拨号。确认已注册到本地网络或允许的漫游网络后再拨。第三次超时且注册一直未变时冷却 60 秒。每次接口启动最多拨四次，等待注册本身不设时限。

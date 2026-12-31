@@ -62,11 +62,15 @@ jobs:
           truncate -s 4096 "$RUNNER_TEMP/kernel-test"
           mkbootimg --kernel "$RUNNER_TEMP/kernel-test" --ramdisk /dev/null -o "$RUNNER_TEMP/boot-test.img"
           img2simg "$RUNNER_TEMP/kernel-test" "$RUNNER_TEMP/sparse-test.img"
-      - name: Patch pinned OpenStick feed and test modem registration recovery
+      - name: Patch OpenStick and test AT1 hotplug and UFI-F registration recovery
         run: |
           set -euo pipefail
           cp ufi/feeds.conf feeds.conf
           ./scripts/feeds update -a
+          init=feeds/openstick/utils/qmi-modem-410-init/files/qmi-modem-410-init.sh
+          echo "1f1258fc3346a982b9296c60de74cf8c7ac1ebf9b7fc38addb15d4754c203782  $init" | sha256sum -c -
+          git -C feeds/openstick apply "$GITHUB_WORKSPACE/ufi/openstick-at1.patch"
+          sh ufi/test-at1.sh "$init"
           mm=feeds/openstick/net/modemmanager/files
           proto="$mm/lib/netifd/proto/modemmanager.sh"
           echo "0e87f80fda6783c25e7dfc14b866da3f242a78d18fb9d10033bc1e2c30f611f5  $proto" | sha256sum -c -

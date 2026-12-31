@@ -1,0 +1,21 @@
+diff --git a/utils/qmi-modem-410-init/Makefile b/utils/qmi-modem-410-init/Makefile
+index c4c97e6..4852c1e 100644
+--- a/utils/qmi-modem-410-init/Makefile
++++ b/utils/qmi-modem-410-init/Makefile
+@@ -4,3 +4,3 @@ PKG_NAME:=qmi-modem-410-init
+ PKG_VERSION:=1.1
+-PKG_RELEASE:=5
++PKG_RELEASE:=6
+ 
+diff --git a/utils/qmi-modem-410-init/files/qmi-modem-410-init.sh b/utils/qmi-modem-410-init/files/qmi-modem-410-init.sh
+index 3f859a3..24c94a6 100644
+--- a/utils/qmi-modem-410-init/files/qmi-modem-410-init.sh
++++ b/utils/qmi-modem-410-init/files/qmi-modem-410-init.sh
+@@ -116,5 +116,4 @@ main() {
+     
+-    # Set SMS Default Storage
+-    echo -e 'AT+CPMS="ME","ME","ME"\r' > /dev/wwan0at1
+-
++    # Leave SMS storage selection to the modem. A redirect while the AT
++    # port is absent would create a regular file in its place.
+     sleep 1

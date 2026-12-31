@@ -57,6 +57,31 @@ check_regmon() {
     echo "$board $filesystem: UFI-F modem script matches the tested feed ($1)"
 }
 
+check_at1() {
+    local pkg=qmi-modem-410-init version files script init
+    files="feeds/openstick/utils/$pkg/files"
+    script="$root/usr/bin/$pkg"
+    init="$root/etc/init.d/$pkg"
+    version=$(manifest_version "$pkg")
+    [[ $version == 1.1-r6 ]] || { echo "$board: unexpected $pkg $version" >&2; return 1; }
+    check_installed "$pkg" "$version" ""
+    [[ -f $script && -x $script && ! -L $script && -f $init && -x $init && ! -L $init ]] || {
+        echo "$board: missing or invalid $pkg executable or init script ($1)" >&2
+        return 1
+    }
+    [[ $(readlink "$root/etc/rc.d/S95$pkg") == "../init.d/$pkg" ]] || {
+        echo "$board: missing or invalid startup link for $pkg ($1)" >&2
+        return 1
+    }
+    cmp "$files/$pkg.init" "$init" || return 1
+    cmp "$files/$pkg.sh" "$script" || return 1
+    if grep -Eiq 'wwan0at1|AT[+]CPMS' "$script"; then
+        echo "$board: unexpected AT1 or SMS storage access in $pkg" >&2
+        return 1
+    fi
+    echo "$board $filesystem: $pkg $version leaves AT1 and SMS storage alone ($1)"
+}
+
 manifest_version() {
     awk -v pkg="$1" -v board="$board" '
         $1 == pkg && $2 == "-" && NF == 3 { version=$3; count++ }
@@ -238,6 +263,7 @@ core=$(sudo find "$root" -xdev \( -type f -o -type l \) \( -name clash_meta -o -
 
 check_security
 check_luci
+check_at1 factory
 check_regmon factory
 [[ -s "$root/lib/libustream-ssl.so" && -x "$root/usr/bin/openssl" ]]
 for file in /etc/uhttpd.key /etc/uhttpd.crt; do
@@ -269,6 +295,7 @@ sudo "$PWD/staging_dir/host/bin/apk" --root "$root" --arch aarch64_generic add \
     "kernel=$kernel" "${modules[@]}" "${deps[@]}"
 check_security
 check_luci
+check_at1 after-psg
 check_regmon after-psg
 if [[ "$filesystem" == squashfs ]]; then check_tailnet after-psg; fi
 [[ -s "$root/usr/lib/lua/luci/controller/openclash.lua" ]]
